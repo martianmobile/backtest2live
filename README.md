@@ -2,11 +2,54 @@
 
 [![CI](https://github.com/martianmobile/backtest2live/actions/workflows/ci.yml/badge.svg)](https://github.com/martianmobile/backtest2live/actions/workflows/ci.yml)
 
-**Check a backtest against what live execution would do.** Evaluators run locally on your own files and public data, and each one returns a verdict with the numbers behind it.
+**Take a strategy from backtest to live on one contract, and find out on the way where the backtest flatters it.**
 
-Use it three ways: as a Python CLI (`bt2live`), as a library, or as a Claude Code plugin where the agent runs the CLI and interprets the verdict.
+A backtest is a claim. Live trading tests the fills, the costs and the overfitting all at once, and any one of them can sink a strategy that worked in simulation. `backtest2live` is the path between the two:
 
-This is the public, MIT-licensed version of checks used in live crypto trading research at [Martian Mobile](https://martianmobile.com).
+1. **Write** the strategy once against [`trading-engine-interface`](https://pypi.org/project/trading-engine-interface/), the same strategy contract the Martian Mobile engine runs on paper and live. ([`run`](#run-backtest-a-strategy-written-against-the-published-contract) has the details.)
+2. **Backtest** it on your machine with `bt2live run`.
+3. **Check** the result where backtests usually lie: resting-order fills (`fill-gap`), taker costs (`cost-gap`) and sweep overfitting (`convergence`). `preflight` puts every check in one report.
+4. **Share** a performance sheet that says where its numbers came from (`tearsheet`).
+5. **Go live** with the same code: paper first, then live capital, with the record kept on our infrastructure, so it can be checked. [Earn capital with a strategy](https://martianmobile.com/start?intent=build&utm_source=github&utm_medium=readme&utm_campaign=backtest2live).
+
+Already have a backtest from another engine? Skip steps 1 and 2: `bt2live import` turns a NautilusTrader, LEAN, backtrader, vectorbt, freqtrade or Hummingbot export into the order log the checks read.
+
+Everything here runs locally on your files and public market data, and sends nothing to us. It is the public, MIT-licensed version of checks used in live crypto trading research at [Martian Mobile](https://martianmobile.com). What is coming next: [ROADMAP.md](ROADMAP.md).
+
+---
+
+## Quickstart
+
+**Backtest a strategy** (Python 3.12+). This runs the example strategy that ships with the contract on the last day of public OKX candles:
+
+```bash
+pip install 'backtest2live[run]'
+bt2live run trading_engine_interface.examples.touch_bid_strategy --pair BTC-USDT --days 1
+```
+
+```
+Strategy      TouchBidStrategy on BTC-USDT
+Candles       okx 5m, 288 decide() calls
+Orders        109 placed: 108 filled, 0 canceled, 0 rejected, 1 still open
+...
+Fill model: candle replay. A resting order fills in full when a later candle reaches its price, with
+no queue. This is the optimistic end of the fill band; the real fill rate is lower.
+```
+
+Swap in your own package (`bt2live run my_strategy --pair BTC-USDT --days 7`) once it registers a strategy; see [`run`](#run-backtest-a-strategy-written-against-the-published-contract).
+
+**Check a backtest you already have** (Python 3.9+):
+
+```bash
+pip install 'backtest2live[data]'
+bt2live import nautilus orders_report.csv -o orders.csv                 # or lean, freqtrade, vectorbt, ...
+bt2live fill-gap orders.csv --venue bybit-linear --pair BTCUSDT          # resting orders vs a queue proxy
+bt2live cost-gap orders.csv --venue bybit-linear --pair BTCUSDT          # taker orders vs the real book
+bt2live convergence sweep.csv --metric sharpe_oos                        # is the best variant real?
+bt2live preflight --results sweep.csv --orders orders.csv --venue bybit-linear --pair BTCUSDT --out preflight
+```
+
+Each check prints a verdict with the numbers behind it; `--json` gives the same result machine-readable, and the exit code carries the verdict so CI can gate on it.
 
 ---
 
@@ -18,23 +61,23 @@ A backtest usually flatters a strategy in three places:
 - **Taker orders.** Bar-based backtests book market orders at the bar's price or the mid. A live order pays the spread, walks past the touch when it is larger than the displayed size, and arrives late.
 - **Parameter sweeps.** The best variant of a sweep is often the luckiest one. Without a stability check it looks like an edge.
 
-Each evaluator below checks one of these on your own files: `fill-gap` re-runs your resting orders against public top-of-book and trade data, `cost-gap` re-prices your taker orders against top-of-book at arrival, and `convergence` reads your sweep results. The full method, data, tables and a script to reproduce the resting-order result: [Fill at Touch Is a Backtest Lie](https://martianmobile.com/insights/article-4-fill-at-touch?utm_source=github&utm_medium=readme&utm_campaign=fill-gap).
+Each check below takes one of these on your own files: `fill-gap` re-runs your resting orders against public top-of-book and trade data, `cost-gap` re-prices your taker orders against top-of-book at arrival, and `convergence` reads your sweep results. The full method, data, tables and a script to reproduce the resting-order result: [Fill at Touch Is a Backtest Lie](https://martianmobile.com/insights/article-4-fill-at-touch?utm_source=github&utm_medium=readme&utm_campaign=fill-gap).
 
 ---
 
-## Evaluators
+## Commands
 
-| Command | Status | What it does |
-|---------|--------|--------------|
-| **`bt2live convergence`** | shipped | Read a variant parameter sweep → measure dispersion, IS/OOS rank stability, and parameter-plateau structure → verdict: **CONVERGED / ITERATE / KILL**. |
-| **`bt2live fill-gap`** | shipped | Re-run your backtest's resting orders under a queue proxy on top-of-book and trades → your fill rate vs the proxy's: **CONSISTENT / OVERSTATED**. |
-| **`bt2live cost-gap`** | shipped | Re-price your backtest's taker orders (market, or limits that cross) on top-of-book at arrival, with latency → what they would have paid vs what the backtest booked: **CONSISTENT / OVERSTATED**. The check for bar-based backtests. |
-| **`bt2live import`** | new | Convert an engine's export (NautilusTrader, LEAN, backtrader, vectorbt, freqtrade, Hummingbot) into the order log the checks read. |
-| **`bt2live tearsheet`** | new | One shareable performance sheet (Markdown, HTML, JSON) whose header says where the numbers came from: **backtest** or **self-reported live**. |
-| **`bt2live preflight`** | new | Every check above in one report: out-of-sample, execution realism, capacity, risk, each **pass / warn / fail / not run**. |
-| **`bt2live run`** | new | Backtest a strategy written against the published [strategy contract](https://pypi.org/project/trading-engine-interface/) on public candles, locally. Fills are the optimistic end of the band. Python 3.12+. |
+| Command | What it does |
+|---------|--------------|
+| [`bt2live run`](#run-backtest-a-strategy-written-against-the-published-contract) | Backtest a strategy written against the published [strategy contract](https://pypi.org/project/trading-engine-interface/) on public candles, locally. Fills are the optimistic end of the band. Python 3.12+. |
+| [`bt2live import`](#import-your-engines-export-as-the-order-log-the-checks-read) | Convert an engine's export (NautilusTrader, LEAN, backtrader, vectorbt, freqtrade, Hummingbot) into the order log the checks read. |
+| [`bt2live fill-gap`](#fill-gap-do-your-backtests-passive-fills-survive-a-queue) | Re-run your backtest's resting orders under a queue proxy on top-of-book and trades → your fill rate vs the proxy's: **CONSISTENT / OVERSTATED**. |
+| [`bt2live cost-gap`](#cost-gap-what-would-your-taker-orders-have-paid) | Re-price your backtest's taker orders (market, or limits that cross) on top-of-book at arrival, with latency → what they would have paid vs what the backtest booked: **CONSISTENT / OVERSTATED**. The check for bar-based backtests. |
+| [`bt2live convergence`](#convergence-has-your-variant-sweep-converged) | Read a variant parameter sweep → measure dispersion, IS/OOS rank stability, and parameter-plateau structure → verdict: **CONVERGED / ITERATE / KILL**. |
+| [`bt2live preflight`](#preflight-every-check-in-one-report) | Every check above in one report: out-of-sample, execution realism, capacity, risk, each **pass / warn / fail / not run**. |
+| [`bt2live tearsheet`](#tearsheet-one-sheet-labelled-with-where-its-numbers-came-from) | One shareable performance sheet (Markdown, HTML, JSON) whose header says where the numbers came from: **backtest** or **self-reported live**. |
 
-Roadmap: [ROADMAP.md](ROADMAP.md) and the [milestones](https://github.com/martianmobile/backtest2live/milestones).
+`bt2live mcp` serves `convergence`, `fill-gap` and `cost-gap` as MCP tools ([Install](#install)).
 
 ---
 
@@ -44,7 +87,7 @@ Roadmap: [ROADMAP.md](ROADMAP.md) and the [milestones](https://github.com/martia
 pip install backtest2live
 ```
 
-The core has no runtime dependencies (Python 3.9+). `fill-gap` needs numpy and pandas:
+The core has no runtime dependencies (Python 3.9+); `convergence`, `import`, `tearsheet` and `preflight` run on it. `fill-gap` and `cost-gap` need numpy and pandas (without them, `preflight` marks those two sections *not run*):
 
 ```bash
 pip install 'backtest2live[data]'
@@ -81,6 +124,37 @@ Claude Desktop (`claude_desktop_config.json`) or Cursor (`~/.cursor/mcp.json`, o
 ```
 
 With the package already installed, use `"command": "bt2live", "args": ["mcp"]`. Any other client that launches a stdio server works the same way. Pass absolute paths to your files in the tool arguments.
+
+---
+
+## `run`: backtest a strategy written against the published contract
+
+The checks above read a backtest you already have. `run` gives you the backtest, for a strategy written against [`trading-engine-interface`](https://pypi.org/project/trading-engine-interface/), the same contract the Martian Mobile trading engine runs.
+
+```bash
+pip install 'backtest2live[run]'
+bt2live run trading_engine_interface.examples.touch_bid_strategy --pair BTC-USDT --days 1
+```
+
+That runs the example installed with the contract. For your own strategy, name the package or module that registers it:
+
+```bash
+bt2live run my_strategy --pair BTC-USDT --from 2026-11-01 --to 2026-11-08
+```
+
+`my_strategy` is found in the current directory (or `--path`). It registers one class with `@register_strategy(config=YourConfig)`; the contract's README shows the smallest complete one. `run` builds the config from the pair and the limits, constructs the strategy once, and calls `decide()` at each candle close of the exchange you name with `--venue` (`okx` by default, or `binance`). `--set quantity=0.01` overrides a config field, `--export-orders orders.json` writes every order and what happened to it, and `--verbose` shows why `decide()` returned no orders.
+
+**How orders fill.** The simulator is one file, [`replay.py`](src/backtest2live/replay.py), and it is deliberately naive:
+
+- The order book is one level each side, `--spread-bps` wide around the candle close.
+- A market order, or a limit that crosses the book, fills at once at the far touch plus `--slippage-bps`, and pays the taker fee.
+- A limit or post-only order that does not cross rests. It fills in full, at its own price, on the first later candle whose low (buy) or high (sell) reaches it, and pays the maker fee.
+- Stop orders, brackets, replaces and stop amendments are not simulated. The report counts them.
+- The risk limits in the config are not enforced.
+
+**What the result means.** A resting order has no queue in front of it and never fills in part. That is the optimistic end of the fill band, so the fill rate and the P&L are upper bounds. Fees default to 10 bps taker and 8 bps maker; set yours with `--taker-fee-bps` and `--maker-fee-bps`. The account starts with `--capital` in the quote asset and nothing else; P&L is the cash flow of the fills plus the open position at the last close.
+
+It runs on your machine. The only network calls are the public candle downloads; nothing is sent to us. Exit code: 0 the backtest ran, 3 it did not.
 
 ---
 
@@ -121,37 +195,6 @@ A trade list holds fills only: every row is filled, so it feeds cost-gap and has
 fill-gap skips the market rows and cost-gap the resting ones, so one file serves both. Any CSV with these columns works, whatever wrote it.
 
 **Results schema** (what `convergence` reads): one row per variant, an id column (`variant_id`), one column per swept parameter, metric columns with `_is`/`_oos` suffixes for in-sample and out-of-sample (`sharpe_is`, `sharpe_oos`), and a sample count (`n_trades`). See [`convergence`](#convergence-has-your-variant-sweep-converged) below.
-
----
-
-## `run`: backtest a strategy written against the published contract
-
-The checks above read a backtest you already have. `run` gives you the backtest, for a strategy written against [`trading-engine-interface`](https://pypi.org/project/trading-engine-interface/), the same contract the Martian Mobile trading engine runs.
-
-```bash
-pip install 'backtest2live[run]'
-bt2live run trading_engine_interface.examples.touch_bid_strategy --pair BTC-USDT --days 1
-```
-
-That runs the example installed with the contract. For your own strategy, name the package or module that registers it:
-
-```bash
-bt2live run my_strategy --pair BTC-USDT --from 2026-11-01 --to 2026-11-08
-```
-
-`my_strategy` is found in the current directory (or `--path`). It registers one class with `@register_strategy(config=YourConfig)`; the contract's README shows the smallest complete one. `run` builds the config from the pair and the limits, constructs the strategy once, and calls `decide()` at each candle close of the exchange you name with `--venue` (`okx` by default, or `binance`). `--set quantity=0.01` overrides a config field, `--export-orders orders.json` writes every order and what happened to it, and `--verbose` shows why `decide()` returned no orders.
-
-**How orders fill.** The simulator is one file, [`replay.py`](src/backtest2live/replay.py), and it is deliberately naive:
-
-- The order book is one level each side, `--spread-bps` wide around the candle close.
-- A market order, or a limit that crosses the book, fills at once at the far touch plus `--slippage-bps`, and pays the taker fee.
-- A limit or post-only order that does not cross rests. It fills in full, at its own price, on the first later candle whose low (buy) or high (sell) reaches it, and pays the maker fee.
-- Stop orders, brackets, replaces and stop amendments are not simulated. The report counts them.
-- The risk limits in the config are not enforced.
-
-**What the result means.** A resting order has no queue in front of it and never fills in part. That is the optimistic end of the fill band, so the fill rate and the P&L are upper bounds. Fees default to 10 bps taker and 8 bps maker; set yours with `--taker-fee-bps` and `--maker-fee-bps`. The account starts with `--capital` in the quote asset and nothing else; P&L is the cash flow of the fills plus the open position at the last close.
-
-It runs on your machine. The only network calls are the public candle downloads; nothing is sent to us. Exit code: 0 the backtest ran, 3 it did not.
 
 ---
 
@@ -233,36 +276,6 @@ Same columns as `fill-gap`, with three additions: `type` (`market`/`limit`), `pr
 ### What the book can and cannot see
 
 With an L2 source (`--venue bybit-linear` / `bybit-inverse`, or `--l2`), size beyond the touch walks the real levels: the 20 best per side as they stood at the last top-of-book change before the order arrived, then one tick worse per the deepest level's size past them. With top-of-book only (`--venue binance-um`, `--book`), nothing behind the touch is visible: size beyond it is priced one tick worse per displayed-size slice, the least impact consistent with the feed, so the cost is a floor, not a measurement. The report says which it used. Hidden size and other orders arriving with yours are invisible either way; only your own live fills settle it.
-
----
-
-## `tearsheet`: one sheet, labelled with where its numbers came from
-
-Tear sheets are commodity; what they rarely say is where the numbers came from. Every `bt2live tearsheet` prints its provenance in the header, and the flag is required:
-
-```bash
-bt2live tearsheet equity.csv --provenance backtest --assumption "limit fills at touch" --check fill-gap.json --out sheet
-bt2live tearsheet my_bybit_history.csv --provenance self-reported --venue Bybit --capital 10000
-```
-
-| `--provenance` | Header |
-|---|---|
-| `backtest` | Backtest — simulated fills, assumptions listed below |
-| `self-reported` | Live, self-reported — read from `<venue>` trade history; account and period chosen by the user |
-
-A third level, a live pilot recorded by Martian Mobile on its own infrastructure, is generated there with a verification link; this tool never writes it.
-
-Input is an equity curve (`ts`, `equity`) or an order log with a `pnl` column plus `--capital` (equity is then capital plus realized P&L; open positions are not marked). The sheet has total return, CAGR, annualized volatility and Sharpe (from daily closes, shown from 30 days of returns), max drawdown and the longest time under water, MAR, the worst day / 7 / 30 days, and monthly returns; from an order log also profit factor, turnover, fees (with a `fee` column) and time in market. `--assumption` lists the fill model and costs, and `--check` cites a `bt2live … --json` result (fill-gap, cost-gap, convergence) with its verdict. `--out sheet` writes `sheet.html` (print it to PDF from the browser) and `sheet.json`; the footer carries the SHA-256 of the JSON without its hash field, so a reader can check the numbers were not edited. Nothing leaves your machine.
-
----
-
-## `preflight`: every check in one report
-
-```bash
-bt2live preflight --results sweep.csv --orders orders.csv --venue bybit-linear --pair BTCUSDT --out preflight
-```
-
-Runs `convergence` on `--results` and `fill-gap` + `cost-gap` on `--orders` (same market-data flags), then writes one report in four sections, the shape of a live desk's review gate: **out-of-sample**, **execution realism**, **capacity**, **risk**. Each is marked pass / warn / fail / not run, says why a check did not run, and states what a local check on public data cannot see. Capacity and risk have no check yet and always read *not run*. A log without a `type` column holds one kind of order, so only one of fill-gap (it has a fill flag or end time) and cost-gap runs on it; add `type` (market/limit) to run both. `--out preflight` writes `preflight.md` and `preflight.json`. Exit code: `0` every check that ran passed, `1` a warning (ITERATE, or cost-gap without P&L), `2` a failure, `3` error or no check ran.
 
 ---
 
@@ -361,18 +374,42 @@ IS→OOS rank stability (Spearman): 0.99 (threshold > 0.60 ✓)
 
 ---
 
-## Limitations
+## `preflight`: every check in one report
 
-- **Not a full backtester.** The checks analyze results you already have. `run` is a naive candle replay for strategies written against the published contract; it has no queue, no partial fills and no stop orders.
-- **Not a live monitor.** Research-phase tooling — live trading needs different rails.
-- **Metric-agnostic, not metric-smart.** It checks dispersion of whatever metric you point at; it doesn't know whether that metric is the right one.
-- **Convergence ≠ profit.** Convergent variants can converge on losing strategies. The verdict reports convergence, not edge.
+```bash
+bt2live preflight --results sweep.csv --orders orders.csv --venue bybit-linear --pair BTCUSDT --out preflight
+```
+
+Runs `convergence` on `--results` and `fill-gap` + `cost-gap` on `--orders` (same market-data flags), then writes one report in four sections, the shape of a live desk's review gate: **out-of-sample**, **execution realism**, **capacity**, **risk**. Each is marked pass / warn / fail / not run, says why a check did not run, and states what a local check on public data cannot see. Capacity and risk have no check yet and always read *not run*. A log without a `type` column holds one kind of order, so only one of fill-gap (it has a fill flag or end time) and cost-gap runs on it; add `type` (market/limit) to run both. `--out preflight` writes `preflight.md` and `preflight.json`. Exit code: `0` every check that ran passed, `1` a warning (ITERATE, or cost-gap without P&L), `2` a failure, `3` error or no check ran.
 
 ---
 
-## Why this exists
+## `tearsheet`: one sheet, labelled with where its numbers came from
 
-In real quant research, the failure mode isn't running too few backtests — it's calling one lucky variant a "winner" when its neighbors perform completely differently. Convergence-across-variants is the only honest signal that the parameter region has structure. This tool enforces the discipline — and gives the same treatment to the other ways a strategy can look better than it is.
+Tear sheets are commodity; what they rarely say is where the numbers came from. Every `bt2live tearsheet` prints its provenance in the header, and the flag is required:
+
+```bash
+bt2live tearsheet equity.csv --provenance backtest --assumption "limit fills at touch" --check fill-gap.json --out sheet
+bt2live tearsheet my_bybit_history.csv --provenance self-reported --venue Bybit --capital 10000
+```
+
+| `--provenance` | Header |
+|---|---|
+| `backtest` | Backtest — simulated fills, assumptions listed below |
+| `self-reported` | Live, self-reported — read from `<venue>` trade history; account and period chosen by the user |
+
+A third level, a live pilot recorded by Martian Mobile on its own infrastructure, is generated there with a verification link; this tool never writes it.
+
+Input is an equity curve (`ts`, `equity`) or an order log with a `pnl` column plus `--capital` (equity is then capital plus realized P&L; open positions are not marked). The sheet has total return, CAGR, annualized volatility and Sharpe (from daily closes, shown from 30 days of returns), max drawdown and the longest time under water, MAR, the worst day / 7 / 30 days, and monthly returns; from an order log also profit factor, turnover, fees (with a `fee` column) and time in market. `--assumption` lists the fill model and costs, and `--check` cites a `bt2live … --json` result (fill-gap, cost-gap, convergence) with its verdict. `--out sheet` writes `sheet.html` (print it to PDF from the browser) and `sheet.json`; the footer carries the SHA-256 of the JSON without its hash field, so a reader can check the numbers were not edited. Nothing leaves your machine.
+
+---
+
+## Limitations
+
+- **`run` is not a full backtester.** It is a naive candle replay for strategies written against the published contract; it has no queue, no partial fills and no stop orders.
+- **Not a live monitor.** These are pre-live checks; live trading runs on the engine, with its own rails.
+- **Metric-agnostic, not metric-smart.** It checks dispersion of whatever metric you point at; it doesn't know whether that metric is the right one.
+- **Convergence ≠ profit.** Convergent variants can converge on losing strategies. The verdict reports convergence, not edge.
 
 ---
 
