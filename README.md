@@ -49,7 +49,7 @@ bt2live convergence sweep.csv --metric sharpe_oos                        # is th
 bt2live preflight --results sweep.csv --orders orders.csv --venue bybit-linear --pair BTCUSDT --out preflight
 ```
 
-Each command prints a verdict with the numbers behind it; `--json` gives the same result machine-readable, and the exit code carries the verdict so CI can gate on it.
+Each check prints a verdict with the numbers behind it; `--json` gives the same result machine-readable, and the exit code carries the verdict so CI can gate on it.
 
 ---
 
@@ -87,7 +87,7 @@ Each check below takes one of these on your own files: `fill-gap` re-runs your r
 pip install backtest2live
 ```
 
-The core has no runtime dependencies (Python 3.9+); `convergence`, `import` and `tearsheet` run on it. `fill-gap`, `cost-gap` and `preflight` need numpy and pandas:
+The core has no runtime dependencies (Python 3.9+); `convergence`, `import`, `tearsheet` and `preflight` run on it. `fill-gap` and `cost-gap` need numpy and pandas (without them, `preflight` marks those two sections *not run*):
 
 ```bash
 pip install 'backtest2live[data]'
