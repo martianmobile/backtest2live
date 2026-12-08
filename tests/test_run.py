@@ -122,3 +122,47 @@ def test_with_the_extra_a_strategy_outside_any_repo_is_found(tmp_path):
         assert type(config).__name__ == "Settings" and config.class_type == "FixtureStrategy"
     finally:
         registry.unregister("FixtureStrategy")
+
+
+def logged(id_, status, type_="LIMIT", price="100", closed_at="2026-12-01T00:10:00+00:00", **extra):
+    o = {"id": id_, "placed_at": "2026-12-01T00:05:00+00:00", "symbol": "BTC-USDT", "side": "BUY", "type": type_,
+         "quantity": "0.5", "price": price, "status": status, **extra}
+    if closed_at is not None:
+        o["closed_at"] = closed_at
+    return o
+
+
+def test_a_csv_export_is_the_order_log_schema_fill_gap_reads(tmp_path):
+    orders = [
+        logged(1, "filled", fill_price="100", liquidity="MAKER", fee="0.04"),
+        logged(2, "canceled"),
+        logged(3, "rejected", reason="not enough cash"),
+        logged(4, "filled", type_="MARKET", price=None, fill_price="101", liquidity="TAKER", fee="0.05"),
+        logged(5, "open", closed_at=None),
+    ]
+    end = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    path = tmp_path / "orders.csv"
+    run._export(orders, end, str(path))
+
+    from backtest2live import importers
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == ",".join(importers.COLUMNS)
+    rows = {r["order_id"]: r for r in run.order_log_rows(orders, end)}
+    assert set(rows) == {"1", "2", "4", "5"}  # a rejected order never reached the book
+    placed, closed = 1796083500000, 1796083800000
+    assert rows["1"] == {"order_id": "1", "symbol": "BTC-USDT", "ts": placed, "side": "buy", "type": "limit",
+                         "price": 100.0, "size": 0.5, "filled": 1, "fill_qty": 0.5, "fill_price": 100.0,
+                         "end_ts": closed, "pnl": None}
+    assert (rows["2"]["filled"], rows["2"]["end_ts"]) == (0, closed)
+    assert (rows["4"]["type"], rows["4"]["price"], rows["4"]["fill_price"]) == ("market", None, 101.0)
+    assert (rows["5"]["filled"], rows["5"]["end_ts"]) == (0, int(end.timestamp() * 1000))
+
+
+def test_any_other_export_path_is_json(tmp_path):
+    import json
+
+    orders = [logged(1, "canceled")]
+    path = tmp_path / "orders.json"
+    run._export(orders, datetime(2026, 12, 2, tzinfo=timezone.utc), str(path))
+    assert json.loads(path.read_text(encoding="utf-8")) == orders

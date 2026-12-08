@@ -25,12 +25,14 @@ import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
+from backtest2live import importers
+
 EXTRA_HINT = "bt2live run needs Python 3.12+ and the run extra: pip install 'backtest2live[run]'"
 VENUES = ("binance", "okx")
 OPTIMISTIC_NOTE = (
     "Fill model: candle replay. A resting order fills in full when a later candle reaches its price, with\n"
     "no queue. This is the optimistic end of the fill band; the real fill rate is lower.\n"
-    "`bt2live fill-gap` estimates the gap from an order log."
+    "`bt2live fill-gap` estimates the gap from the orders `--export-orders orders.csv` writes."
 )
 
 
@@ -57,7 +59,9 @@ def add_arguments(p):
                         "calls decide() once per candle")
     p.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                    help="Override a field of your strategy's config. Repeatable; values are parsed as JSON")
-    p.add_argument("--export-orders", metavar="PATH", help="Write every order and what happened to it, as JSON")
+    p.add_argument("--export-orders", metavar="PATH",
+                   help="Write every order and what happened to it: a .csv path writes the order-log schema that "
+                        "fill-gap and cost-gap read; any other path writes JSON")
     p.add_argument("--verbose", action="store_true", help="Also show why decide() returned no orders")
 
 
@@ -154,6 +158,36 @@ def _symbols(text):
     return symbols
 
 
+def order_log_rows(orders, end):
+    """The run's orders as order-log schema rows (`backtest2live.orders/1`), the input fill-gap and cost-gap read.
+
+    Rejected orders never reached the book and are left out. An order still open when the run ended rests
+    until the window's end."""
+    rows = []
+    for o in orders:
+        if o["status"] == "rejected":
+            continue
+        typ = "market" if o["type"] == "MARKET" else "limit"
+        size = float(o["quantity"])
+        filled = o["status"] == "filled"
+        rows.append(importers.order(
+            o["id"], o["symbol"], importers.to_ms(o["placed_at"]), o["side"].lower(), typ, size,
+            price=None if o["price"] is None else float(o["price"]),
+            fill_qty=size if filled else 0.0,
+            fill_price=float(o["fill_price"]) if filled else None,
+            end_ts=importers.to_ms(o.get("closed_at") or end.isoformat()),
+        ))
+    return rows
+
+
+def _export(orders, end, path):
+    if path.lower().endswith(".csv"):
+        importers.write_orders(order_log_rows(orders, end), path)
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(orders, f, indent=2)
+
+
 def run(args):
     start, end = _window(args)
     overrides = _overrides(args.overrides)
@@ -177,8 +211,7 @@ def run(args):
 
     print(replay.report(result, args.venue, verbose=args.verbose))
     if args.export_orders:
-        with open(args.export_orders, "w", encoding="utf-8") as f:
-            json.dump(result.orders, f, indent=2)
+        _export(result.orders, result.end, args.export_orders)
         print(f"Orders written to {args.export_orders}")
     print()
     print(OPTIMISTIC_NOTE)

@@ -142,7 +142,7 @@ That runs the example installed with the contract. For your own strategy, name t
 bt2live run my_strategy --pair BTC-USDT --from 2026-11-01 --to 2026-11-08
 ```
 
-`my_strategy` is found in the current directory (or `--path`). It registers one class with `@register_strategy(config=YourConfig)`; the contract's README shows the smallest complete one. `run` builds the config from the pair and the limits, constructs the strategy once, and calls `decide()` at each candle close of the exchange you name with `--venue` (`okx` by default, or `binance`). `--set quantity=0.01` overrides a config field, `--export-orders orders.json` writes every order and what happened to it, and `--verbose` shows why `decide()` returned no orders.
+`my_strategy` is found in the current directory (or `--path`). It registers one class with `@register_strategy(config=YourConfig)`; the contract's README shows the smallest complete one. `run` builds the config from the pair and the limits, constructs the strategy once, and calls `decide()` at each candle close of the exchange you name with `--venue` (`okx` by default, or `binance`). `--set quantity=0.01` overrides a config field, `--export-orders orders.csv` writes every order and what happened to it in the order-log schema, so it goes straight into `fill-gap` and `cost-gap` (a `.json` path writes the engine's order shape instead), and `--verbose` shows why `decide()` returned no orders.
 
 **How orders fill.** The simulator is one file, [`replay.py`](src/backtest2live/replay.py), and it is deliberately naive:
 

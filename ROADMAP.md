@@ -21,7 +21,6 @@ Every merge to `main` with a `feat:` or `fix:` title publishes to GitHub Release
 
 ## Next (directional)
 
-- **`run` feeds the checks.** Write the run's orders in the order-log schema, so `bt2live run … --export-orders orders.csv` goes straight into `fill-gap` and `cost-gap`.
 - **`run` at both ends of the band.** Fills at the front of the queue and at the `fill-gap` queue proxy, two equity curves on one chart, instead of the optimistic end only.
 - **`capacity`** and **`risk`** — the two `preflight` sections that read *not run* today: size before the edge is gone, on public depth; drawdown, exposure and order rate against limits.
 - **`robustness`** — outlier-trade drop test, bootstrap CIs on Sharpe, parameter-perturbation sensitivity.
