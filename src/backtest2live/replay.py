@@ -36,7 +36,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Callable, Iterator, Optional
 
 import httpx
@@ -183,6 +183,30 @@ def fetch_candles(source: str, symbol: Symbol, interval: TimeInterval, start: da
     with httpx.Client(timeout=30.0) as client:
         candles = SOURCES[source](client, symbol, interval, start, end)
     return [c for c in candles if c.close_time <= end]
+
+
+def _okx_tick(client: httpx.Client, symbol: Symbol) -> str:
+    body = _get(client, "https://www.okx.com/api/v5/public/instruments", {"instType": "SPOT", "instId": symbol.value})
+    if body.get("code") != "0" or not body.get("data"):
+        raise ReplayError(f"OKX has no spot instrument {symbol.value}: {body.get('msg')!r}")
+    return str(body["data"][0]["tickSz"])
+
+
+def _binance_tick(client: httpx.Client, symbol: Symbol) -> str:
+    body = _get(client, "https://api.binance.com/api/v3/exchangeInfo", {"symbol": symbol.value.replace("-", "")})
+    for f in body["symbols"][0]["filters"]:
+        if f["filterType"] == "PRICE_FILTER":
+            return str(f["tickSize"])
+    raise ReplayError(f"Binance publishes no price tick for {symbol.value}")
+
+
+TICK_SOURCES: dict[str, Callable[[httpx.Client, Symbol], str]] = {"okx": _okx_tick, "binance": _binance_tick}
+
+
+def fetch_ticks(source: str, symbols: list[Symbol]) -> dict[Symbol, Decimal]:
+    """Each pair's price tick on the venue, so the replayed book sits on prices the venue accepts."""
+    with httpx.Client(timeout=30.0) as client:
+        return {s: Decimal(TICK_SOURCES[source](client, s)).normalize() for s in symbols}
 
 
 # --- config ----------------------------------------------------------------- #
@@ -399,8 +423,11 @@ class Result:
 
 def replay(strategy_cls: Any, config: BaseStrategyConfig, candles: dict[Symbol, dict[TimeInterval, list[Kline]]],
            start: datetime, end: datetime, capital: Decimal, taker_fee_bps: int, maker_fee_bps: int,
-           slippage_bps: int, spread_bps: int) -> Result:
-    """Run one strategy over candles already in memory. No network, no files."""
+           slippage_bps: int, spread_bps: int, price_ticks: Optional[dict[Symbol, Decimal]] = None) -> Result:
+    """Run one strategy over candles already in memory. No network, no files.
+
+    With `price_ticks`, the book's bid is floored and its ask ceiled to the pair's tick, as on the venue; without,
+    the book is the close plus and minus half the spread, unrounded."""
     symbols = list(config.symbols)
     intervals = _intervals(config)
     primary, lookback = intervals[0], _lookback(config)
@@ -438,10 +465,14 @@ def replay(strategy_cls: Any, config: BaseStrategyConfig, candles: dict[Symbol, 
                 if closed:
                     prices[symbol] = closed[-1].close
                     half = closed[-1].close * Decimal(spread_bps) / Decimal(20000)
+                    bid, ask = closed[-1].close - half, closed[-1].close + half
+                    if price_ticks and symbol in price_ticks:
+                        bid = bid.quantize(price_ticks[symbol], rounding=ROUND_FLOOR)
+                        ask = ask.quantize(price_ticks[symbol], rounding=ROUND_CEILING)
                     books[symbol] = {VENUE: OrderBook(
                         venue=VENUE, symbol=symbol, timestamp=tick,
-                        bids=[OrderBookEntry(price=closed[-1].close - half, quantity=BOOK_DEPTH)],
-                        asks=[OrderBookEntry(price=closed[-1].close + half, quantity=BOOK_DEPTH)],
+                        bids=[OrderBookEntry(price=bid, quantity=BOOK_DEPTH)],
+                        asks=[OrderBookEntry(price=ask, quantity=BOOK_DEPTH)],
                     )}
 
             output = strategy.decide(

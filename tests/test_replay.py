@@ -266,6 +266,7 @@ def test_a_location_block_names_the_way_out(monkeypatch):
 def test_the_command_runs_the_installed_example_and_exports_its_orders(monkeypatch, tmp_path, capsys):
     rows = [FLAT, ("99", "100", "99.5"), ("98", "100", "99")]
     monkeypatch.setattr(replay, "download", lambda source, config, start, end: candles(*rows))
+    monkeypatch.setattr(replay, "fetch_ticks", lambda source, symbols: {s: Decimal("0.1") for s in symbols})
     out_file = tmp_path / "orders.json"
     rc = cli.main(["run", "trading_engine_interface.examples.touch_bid_strategy", "--pair", "BTC-USDT",
                    "--from", "2026-01-01", "--to", "2026-01-02", "--export-orders", str(out_file), "--verbose"])
@@ -274,7 +275,36 @@ def test_the_command_runs_the_installed_example_and_exports_its_orders(monkeypat
     assert "Strategy      TouchBidStrategy on BTC-USDT" in out and "3 decide() calls" in out
     assert "2 filled" in out and "1 still open" in out and "(2 maker, 0 taker)" in out
     assert "optimistic end of the fill band" in out
-    assert [o["status"] for o in json.loads(out_file.read_text())] == ["filled", "filled", "open"]
+    orders = json.loads(out_file.read_text())
+    assert [o["status"] for o in orders] == ["filled", "filled", "open"]
+    assert orders[0]["price"] == "99.9"  # the 99.95 bid of a 10 bps book, floored to the venue's 0.1 tick
+    assert all(Decimal(o["price"]) % Decimal("0.1") == 0 for o in orders)
+
+
+def test_with_ticks_the_book_is_floored_and_ceiled_to_the_tick():
+    seen = []
+
+    def look(input_data):
+        book = input_data.market_data.order_books[BTC][replay.VENUE]
+        seen.append((book.best_bid_price, book.best_ask_price))
+        return StrategyOutput()
+
+    config = replay.build_config(Registry(), "Scripted", [BTC], Decimal(1000), 5.0, {})
+    replay.replay(scripted({0: look}), config, candles(FLAT), T0, T0 + FIVE, Decimal(1000),
+                  **{**COSTS, "spread_bps": 10}, price_ticks={BTC: Decimal("0.1")})
+    replay.replay(scripted({0: look}), config, candles(FLAT), T0, T0 + FIVE, Decimal(1000), **{**COSTS, "spread_bps": 10})
+    assert seen == [(Decimal("99.9"), Decimal("100.1")), (Decimal("99.95"), Decimal("100.05"))]
+
+
+@pytest.mark.parametrize("source,body,url", [
+    ("okx", {"code": "0", "data": [{"instId": "BTC-USDT", "tickSz": "0.1"}]}, "/api/v5/public/instruments"),
+    ("binance", {"symbols": [{"filters": [{"filterType": "LOT_SIZE", "stepSize": "0.00001000"},
+                                          {"filterType": "PRICE_FILTER", "tickSize": "0.10000000"}]}]},
+     "/api/v3/exchangeInfo"),
+])
+def test_the_tick_is_read_from_the_venue(monkeypatch, source, body, url):
+    monkeypatch.setattr(replay, "_get", lambda client, u, params: body if u.endswith(url) else pytest.fail(u))
+    assert replay.fetch_ticks(source, [BTC]) == {BTC: Decimal("0.1")}
 
 
 @pytest.mark.parametrize("argv,message", [
