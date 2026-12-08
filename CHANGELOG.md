@@ -1,3 +1,10 @@
+## [0.11.1](https://github.com/martianmobile/backtest2live/compare/v0.11.0...v0.11.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* bt2live run's orders feed fill-gap: CSV order-log export and a book on the venue's tick ([#46](https://github.com/martianmobile/backtest2live/issues/46)) ([e78f30c](https://github.com/martianmobile/backtest2live/commit/e78f30c4ec1fa9d24351124038756075e41f23fa)), closes [#45](https://github.com/martianmobile/backtest2live/issues/45) [#15](https://github.com/martianmobile/backtest2live/issues/15)
+
 # [0.11.0](https://github.com/martianmobile/backtest2live/compare/v0.10.0...v0.11.0) (2026-11-28)
 
 
