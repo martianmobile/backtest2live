@@ -204,8 +204,9 @@ def run(args):
     try:
         config = replay.build_config(registry, strategy, symbols, capital, args.run_interval, overrides)
         candles = replay.download(args.venue, config, start, end)
+        price_ticks = replay.fetch_ticks(args.venue, list(config.symbols))
         result = replay.replay(registry[strategy], config, candles, start, end, capital, args.taker_fee_bps,
-                               args.maker_fee_bps, args.slippage_bps, args.spread_bps)
+                               args.maker_fee_bps, args.slippage_bps, args.spread_bps, price_ticks)
     except replay.ReplayError as e:
         _fail(str(e))
 

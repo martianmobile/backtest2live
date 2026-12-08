@@ -146,7 +146,7 @@ bt2live run my_strategy --pair BTC-USDT --from 2026-11-01 --to 2026-11-08
 
 **How orders fill.** The simulator is one file, [`replay.py`](src/backtest2live/replay.py), and it is deliberately naive:
 
-- The order book is one level each side, `--spread-bps` wide around the candle close.
+- The order book is one level each side, `--spread-bps` wide around the candle close, with the bid rounded down and the ask up to the pair's price tick on the venue (read from its public instrument list), so orders priced off the book are prices the venue accepts.
 - A market order, or a limit that crosses the book, fills at once at the far touch plus `--slippage-bps`, and pays the taker fee.
 - A limit or post-only order that does not cross rests. It fills in full, at its own price, on the first later candle whose low (buy) or high (sell) reaches it, and pays the maker fee.
 - Stop orders, brackets, replaces and stop amendments are not simulated. The report counts them.
