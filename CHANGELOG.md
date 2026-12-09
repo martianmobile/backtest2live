@@ -1,3 +1,10 @@
+# [0.12.0](https://github.com/martianmobile/backtest2live/compare/v0.11.1...v0.12.0) (2026-12-09)
+
+
+### Features
+
+* bt2live targets validate, offline checks for target-position messages ([#48](https://github.com/martianmobile/backtest2live/issues/48)) ([5570d2a](https://github.com/martianmobile/backtest2live/commit/5570d2a27a956e7484d4b61af957b7b601e4ef09)), closes [#47](https://github.com/martianmobile/backtest2live/issues/47)
+
 ## [0.11.1](https://github.com/martianmobile/backtest2live/compare/v0.11.0...v0.11.1) (2026-12-08)
 
 
