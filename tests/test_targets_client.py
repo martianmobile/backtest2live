@@ -121,9 +121,11 @@ def test_command_keeps_one_id_across_retries(server):
     assert s.requests[1][1] == "/v1/strategies/s1/commands"
 
 
-def test_plain_http_is_refused_except_localhost():
+@pytest.mark.parametrize("url", ["http://paper.example.com", "http://localhost.example.com",
+                                 "http://127.0.0.1.example.com", "ftp://localhost"])
+def test_plain_http_is_refused_except_localhost(url):
     with pytest.raises(ValueError):
-        TargetsClient("http://paper.example.com", "k", "s1")
+        TargetsClient(url, "k", "s1")
 
 
 @needs_contract

@@ -24,6 +24,7 @@ import json
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -74,7 +75,8 @@ def _body(message):
 class TargetsClient:
     def __init__(self, base_url, key, strategy_id, *, timeout=15.0, retries=4, backoff=0.5, check=True,
                  limits=None, user_agent=None):
-        if not base_url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        u = urllib.parse.urlsplit(base_url)
+        if not (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))):
             raise ValueError("base_url must be https (http only for localhost)")
         self.base_url = base_url.rstrip("/")
         self.key = key
