@@ -1,3 +1,10 @@
+# [0.13.0](https://github.com/martianmobile/backtest2live/compare/v0.12.0...v0.13.0) (2026-12-09)
+
+
+### Features
+
+* bt2live targets replay and the paper ledger, plus a targets API client ([#49](https://github.com/martianmobile/backtest2live/issues/49)) ([25d8ccb](https://github.com/martianmobile/backtest2live/commit/25d8ccb0e3fe025ed74b32644407a85b3a25f7ca))
+
 # [0.12.0](https://github.com/martianmobile/backtest2live/compare/v0.11.1...v0.12.0) (2026-12-09)
 
 
