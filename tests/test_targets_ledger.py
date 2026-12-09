@@ -232,7 +232,8 @@ def test_a_day_with_no_data_for_any_symbol_ends_the_replay_instead_of_settling(t
     events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1", ETHUSDT="0.1")]), log=lambda s: None)
     led = Ledger(costs=FREE)
     market = FakeMarket(prices)
-    daily = rp.replay(events, market, led, end_day=d0 + timedelta(days=2), log=lambda s: None)
+    daily = rp.replay(events, market, led, end_day=d0 + timedelta(days=2), log=lambda s: None,
+                      today=d0 + timedelta(days=2))
     assert [d for d, _ in daily] == [d0]
     assert set(led.positions()) == {"XYZUSDT", "ETHUSDT"} and "not published" in market.notes[0]
 
@@ -243,7 +244,17 @@ def test_a_day_with_no_data_before_more_messages_is_an_error(tmp_path):
     events, _ = rp.load_events(write_jsonl(tmp_path, rows), log=lambda s: None)
     market = FakeMarket({"ETHUSDT": {d0: 2000.0, d0 + timedelta(days=2): 2000.0}})
     with pytest.raises(SystemExit, match="no data"):
-        rp.replay(events, market, Ledger(costs=FREE), log=lambda s: None)
+        rp.replay(events, market, Ledger(costs=FREE), log=lambda s: None, today=d0 + timedelta(days=3))
+
+
+def test_a_single_contract_book_whose_data_stops_mid_history_is_settled(tmp_path):
+    d0 = date(2026, 11, 1)
+    events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1")]), log=lambda s: None)
+    led = Ledger(costs=FREE)
+    daily = rp.replay(events, FakeMarket({"XYZUSDT": {d0: 2.0}}), led, end_day=d0 + timedelta(days=2),
+                      log=lambda s: None, today=d0 + timedelta(days=30))
+    assert len(daily) == 3 and led.positions() == {}
+    assert "NO_DATA_SETTLED" in [i.code for i in led.issues]
 
 
 def test_flatten_pause_resume(tmp_path):

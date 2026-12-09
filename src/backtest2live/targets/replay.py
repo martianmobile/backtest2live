@@ -121,7 +121,10 @@ def _symbols(body):
     return {p["symbol"] for p in body.get("positions", [])}
 
 
-def replay(events, market, ledger, end_day=None, log=print):
+UNPUBLISHED_DAYS = 2  # the archive publishes a day after it ends, sometimes hours late
+
+
+def replay(events, market, ledger, end_day=None, log=print, today=None):
     """Drive the ledger over the archive bars. Returns daily rows [(date, equity)]."""
     if not events:
         _fail("no messages to replay")
@@ -131,6 +134,8 @@ def replay(events, market, ledger, end_day=None, log=print):
     if end_day < last_event:
         _fail(f"--end {end_day} is before the last message ({last_event})")
 
+    today = today or datetime.now(timezone.utc).date()
+    recent = today - timedelta(days=UNPUBLISHED_DAYS)
     queue = list(events)
     paused, latest = False, None
     daily = []
@@ -160,8 +165,8 @@ def replay(events, market, ledger, end_day=None, log=print):
                 bars[sym] = market.day(sym, day)
             except Missing:
                 missing.append(sym)
-        if missing and not bars:
-            # No symbol has data: the archive has not published this day yet, not a mass delisting.
+        if missing and not bars and day >= recent:
+            # No symbol has data on a recent day: the archive has not published it yet, not a mass delisting.
             if queue or todays:
                 _fail(f"the archive has no data for {day} for any of {len(missing)} symbols, and messages follow it")
             market.notes.append(f"the archive has no data for {day} yet (not published); the replay ends on "
