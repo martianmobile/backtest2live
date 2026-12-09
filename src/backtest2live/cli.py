@@ -10,6 +10,7 @@ import sys
 
 from backtest2live import __version__, convergence, costgap, fillgap, importers, mcp, preflight, tearsheet
 from backtest2live import run as runner
+from backtest2live import targets
 
 EXIT_ERROR = 3
 
@@ -103,6 +104,13 @@ def build_parser():
     )
     runner.add_arguments(r)
     r.set_defaults(run=runner.run)
+
+    tg = sub.add_parser(
+        "targets",
+        help="Target-position messages for a strategy that runs on its own server: check one before sending",
+        description="Tools for the targets/v1 contract. Needs Python 3.12+ and the targets extra.",
+    )
+    targets.add_arguments(tg)
     return p
 
 
