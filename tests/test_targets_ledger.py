@@ -287,3 +287,77 @@ def test_cli_replay_with_compare_writes_outputs(tmp_path, monkeypatch, capsys):
     assert code == 0 and "REPRODUCED" in text
     for name in ("fills.csv", "stops.csv", "funding.csv", "issues.csv", "report.json"):
         assert (out / name).exists()
+
+
+# --- resume -------------------------------------------------------------------
+
+def _script(seed=7, n=600):
+    """A bar-by-bar event stream: random walk prices, target messages with stops, funding."""
+    import random
+
+    rnd = random.Random(seed)
+    px = {"ETHUSDT": 2000.0, "XYZUSDT": 2.0}
+    out = []
+    rev = 0
+    for i in range(n):
+        ts = T0 + i * 60_000
+        bar = {}
+        for s in px:
+            o = px[s]
+            c = o * (1 + rnd.gauss(0, 0.004))
+            bar[s] = (o, max(o, c) * (1 + abs(rnd.gauss(0, 0.002))), min(o, c) * (1 - abs(rnd.gauss(0, 0.002))))
+            px[s] = c
+        if i % 480 == 0:
+            out.append(("funding", ts, {s: bar[s][0] for s in bar}))
+        if i % 97 == 0:
+            rev += 1
+            e, x = rnd.uniform(-0.5, 0.5), rnd.uniform(-0.05, 0.05)
+            side = "sell" if x > 0 else "buy"
+            trig = bar["XYZUSDT"][0] * (0.99 if side == "sell" else 1.01)
+            stops = [stop(f"lot{rev}", side, round(trig, 6), round(abs(x) / 2, 6))]
+            out.append(("targets", ts, (msg(revision=rev, ETHUSDT=round(e, 4), XYZUSDT=(round(x, 4), stops)),
+                                        {s: bar[s][0] for s in bar})))
+        out.append(("bar", ts, bar))
+    return out
+
+
+def _drive(led, events):
+    for kind, ts, data in events:
+        if kind == "funding":
+            for s, mark in data.items():
+                led.apply_funding(s, ts, 0.0001, mark)
+        elif kind == "targets":
+            led.apply_targets(data[0], ts, data[1])
+        else:
+            for s, (o, h, low) in data.items():
+                led.on_bar(s, ts, o, h, low)
+
+
+def test_checkpoint_and_restore_at_a_random_bar_is_byte_identical():
+    import random
+
+    events = _script()
+    whole = Ledger()
+    _drive(whole, events)
+    assert whole.stop_events and whole.funding  # the script exercises stops and funding
+    for cut in random.Random(3).sample(range(1, len(events)), 5):
+        first = Ledger()
+        _drive(first, events[:cut])
+        resumed = Ledger.restore(json.loads(json.dumps(first.checkpoint())))
+        _drive(resumed, events[cut:])
+        assert json.dumps(resumed.checkpoint()) == json.dumps(whole.checkpoint())
+
+
+def test_restore_refuses_another_ledger_version():
+    state = Ledger().checkpoint()
+    state["ledger"] = "ledger-v0"
+    with pytest.raises(ValueError):
+        Ledger.restore(state)
+
+
+def test_stop_already_through_its_trigger_is_not_placed():
+    led = Ledger(costs=FREE)
+    issues = led.apply_targets(msg(ETHUSDT=("0.4", [stop("a", "sell", 2100, 0.1), stop("b", "sell", 1900, 0.1)])),
+                               T0, {"ETHUSDT": 2000.0})
+    assert [i.code for i in issues] == ["STOP_THROUGH_TRIGGER"]
+    assert list(led.live_stops()["ETHUSDT"]) == ["b"]

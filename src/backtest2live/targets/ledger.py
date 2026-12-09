@@ -14,6 +14,7 @@ in, for each event, the time and the prices:
     settle(symbol, ts_ms, price)   when a contract is delisted
     flatten(ts_ms, prices)   the flatten command
     mark(marks), equity()   valuation
+    checkpoint(), Ledger.restore(state)   stop and resume at any bar boundary
 
 Rules (the contract's): a message is a full snapshot, so a held symbol missing
 from it is closed. `weight` targets convert to quantity with the book's equity
@@ -22,14 +23,15 @@ skipped, except a close. Each message replaces a symbol's stop set; a stop with
 the same id and fields keeps its quantity. Stops are reduce-only, trigger on
 the 1-minute mark-price high or low, fill at the worse of the trigger and the
 bar's trade-price open, and are spent once triggered: the same stop_id is not
-re-armed. Funding is paid on the position held at the funding time.
+re-armed. A stop already through its trigger at placement is not placed
+(STOP_THROUGH_TRIGGER), as Binance rejects it. Funding is paid on the position held at the funding time.
 
 Standard library only, and Python 3.9+, so the paper service and a laptop run
 exactly this file.
 """
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 LEDGER_VERSION = "ledger-v1"
 MINUTE_MS = 60_000
@@ -112,6 +114,10 @@ class Issue:
     symbol: str
     detail: str
     message: str = ""
+
+
+def astuple_shallow(record):
+    return tuple(getattr(record, f.name) for f in fields(record))
 
 
 def _num(value, what):
@@ -272,13 +278,20 @@ class Ledger:
             if sid in old and old[sid].spec == spec:
                 new[sid] = old[sid]
                 continue
+            trigger = _num(s["trigger_price"], f"{sym} stop {sid} trigger")
+            mark = self.last_mark.get(sym)
+            if mark is not None and ((s["side"] == "buy" and mark >= trigger) or (s["side"] == "sell" and mark <= trigger)):
+                # Binance rejects a stop that would trigger immediately; so does the ledger.
+                self.issue(ts_ms, "STOP_THROUGH_TRIGGER", sym,
+                           f"stop {sid} ({s['side']} at {trigger}) is already through its trigger (mark {mark}); "
+                           "not placed", key)
+                continue
             if s.get("qty") is not None:
                 qty = _num(s["qty"], f"{sym} stop {sid} qty")
             else:
                 size = _num(s["size"], f"{sym} stop {sid} size")
                 qty = size * equity / px if unit == "weight" else size
-            new[sid] = Stop(sid, s["side"], _num(s["trigger_price"], f"{sym} stop {sid} trigger"),
-                            abs(self._round(sym, qty)), spec)
+            new[sid] = Stop(sid, s["side"], trigger, abs(self._round(sym, qty)), spec)
             held = self.qty.get(sym, 0.0)
             if (s["side"] == "buy" and held >= 0) or (s["side"] == "sell" and held <= 0):
                 self.issue(ts_ms, "STOP_INACTIVE_WRONG_SIDE", sym,
@@ -340,6 +353,52 @@ class Ledger:
             out.append(self._trade(ts_ms, sym, -self.qty[sym], float(px), "flatten"))
         self.stops = {}
         return out
+
+    # --- resume ------------------------------------------------------------
+
+    _RECORDS = (("fills", Fill), ("stop_events", StopEvent), ("funding", FundingEvent), ("issues", Issue))
+
+    def checkpoint(self):
+        """The whole ledger as a JSON-safe dict. Ledger.restore(checkpoint) continues exactly where this left off."""
+        out = {
+            "ledger": LEDGER_VERSION,
+            "equity0": self.equity0,
+            "costs": {k: [list(b) for b in v] if k == "buckets" else v for k, v in asdict(self.costs).items()},
+            "min_trade_weight": self.min_trade_weight,
+            "steps": dict(self.steps),
+            "cash": self.cash,
+            "qty": dict(self.qty),
+            "last_mark": dict(self.last_mark),
+            "quote_volume": dict(self.quote_volume),
+            "stops": {s: [[st.stop_id, st.side, st.trigger_price, st.qty, list(st.spec)] for st in v.values()]
+                      for s, v in self.stops.items()},
+            "spent": {s: sorted(v) for s, v in self.spent.items()},
+            "fees": self.fees,
+            "slippage": self.slippage,
+            "funding_total": self.funding_total,
+        }
+        for name, _ in self._RECORDS:
+            out[name] = [list(astuple_shallow(r)) for r in getattr(self, name)]
+        return out
+
+    @classmethod
+    def restore(cls, data):
+        if data.get("ledger") != LEDGER_VERSION:
+            raise ValueError(f"checkpoint is from {data.get('ledger')!r}, this is {LEDGER_VERSION}")
+        costs = dict(data["costs"])
+        costs["buckets"] = tuple(tuple(b) for b in costs["buckets"])
+        led = cls(equity0=data["equity0"], costs=CostModel(**costs), min_trade_weight=data["min_trade_weight"],
+                  steps=dict(data["steps"]))
+        led.cash = data["cash"]
+        led.qty = dict(data["qty"])
+        led.last_mark = dict(data["last_mark"])
+        led.quote_volume = dict(data["quote_volume"])
+        led.stops = {s: {r[0]: Stop(r[0], r[1], r[2], r[3], tuple(r[4])) for r in v} for s, v in data["stops"].items()}
+        led.spent = {s: set(v) for s, v in data["spent"].items()}
+        led.fees, led.slippage, led.funding_total = data["fees"], data["slippage"], data["funding_total"]
+        for name, kind in cls._RECORDS:
+            setattr(led, name, [kind(*r) for r in data[name]])
+        return led
 
     def summary(self):
         return {
