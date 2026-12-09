@@ -361,3 +361,20 @@ def test_stop_already_through_its_trigger_is_not_placed():
                                T0, {"ETHUSDT": 2000.0})
     assert [i.code for i in issues] == ["STOP_THROUGH_TRIGGER"]
     assert list(led.live_stops()["ETHUSDT"]) == ["b"]
+
+
+def test_checkpoint_without_history_keeps_state_and_records_continue():
+    events = _script()
+    whole = Ledger()
+    _drive(whole, events)
+    cut = len(events) // 2
+    first = Ledger()
+    _drive(first, events[:cut])
+    state = json.loads(json.dumps(first.checkpoint(history=False)))
+    assert state["fills"] == [] and state["stops"] == json.loads(json.dumps(first.checkpoint()))["stops"]
+    resumed = Ledger.restore(state)
+    _drive(resumed, events[cut:])
+    assert first.fills + resumed.fills == whole.fills
+    assert first.stop_events + resumed.stop_events == whole.stop_events
+    assert first.funding + resumed.funding == whole.funding
+    assert resumed.checkpoint(history=False) == whole.checkpoint(history=False)

@@ -358,8 +358,12 @@ class Ledger:
 
     _RECORDS = (("fills", Fill), ("stop_events", StopEvent), ("funding", FundingEvent), ("issues", Issue))
 
-    def checkpoint(self):
-        """The whole ledger as a JSON-safe dict. Ledger.restore(checkpoint) continues exactly where this left off."""
+    def checkpoint(self, history=True):
+        """The ledger as a JSON-safe dict. Ledger.restore(checkpoint) continues exactly where this left off.
+
+        history=False leaves out the fills, stop events, funding and issues so far (a caller that stores
+        those itself); the restored ledger then starts with empty record lists and the same state.
+        """
         out = {
             "ledger": LEDGER_VERSION,
             "equity0": self.equity0,
@@ -378,7 +382,7 @@ class Ledger:
             "funding_total": self.funding_total,
         }
         for name, _ in self._RECORDS:
-            out[name] = [list(astuple_shallow(r)) for r in getattr(self, name)]
+            out[name] = [list(astuple_shallow(r)) for r in getattr(self, name)] if history else []
         return out
 
     @classmethod
