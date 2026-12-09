@@ -19,8 +19,14 @@ in, for each event, the time and the prices:
 Rules (the contract's): a message is a full snapshot, so a held symbol missing
 from it is closed. `weight` targets convert to quantity with the book's equity
 and the fill price. A change smaller than `min_trade_weight` of equity is
-skipped, except a close. Each message replaces a symbol's stop set; a stop with
-the same id and fields keeps its quantity. Stops are reduce-only, trigger on
+skipped, except a close. Optional venue rules (off by default): quantities
+round toward zero to a step, and an order below the venue minimum notional is
+skipped unless it reduces, in which case a remainder below the minimum is
+closed. A skipped change is not lost: targets are absolute, so the next
+message trades the accumulated difference.
+
+Each message replaces a symbol's stop set; a stop with the same id and fields
+keeps its quantity. Stops are reduce-only, trigger on
 the 1-minute mark-price high or low, fill at the worse of the trigger and the
 bar's trade-price open, and are spent once triggered: the same stop_id is not
 re-armed. A stop already through its trigger at placement is not placed
@@ -34,6 +40,7 @@ import math
 from dataclasses import asdict, dataclass, field, fields
 
 LEDGER_VERSION = "ledger-v1"
+DRIFT = 1e-5  # changes below this share of equity are re-sizing noise and raise no issue
 MINUTE_MS = 60_000
 
 
@@ -151,6 +158,11 @@ class Ledger:
     costs: CostModel = field(default_factory=CostModel)
     min_trade_weight: float = 0.0005
     steps: dict = field(default_factory=dict)  # symbol -> quantity step; rounded toward zero when given
+    # Venue minimum order notional (quote currency): per symbol, else the default. 0 turns the rule off.
+    # An opening or increasing order below it is skipped (BELOW_MIN_NOTIONAL); a reduction always trades,
+    # and closes fully when what would remain is below it.
+    min_notional: dict = field(default_factory=dict)
+    default_min_notional: float = 0.0
 
     def __post_init__(self):
         self.cash = float(self.equity0)
@@ -253,12 +265,21 @@ class Ledger:
             target_qty = target * equity / px if unit == "weight" else target
             target_qty = self._round(sym, target_qty)
             current = self.qty.get(sym, 0.0)
+            min_notional = self.min_notional.get(sym, self.default_min_notional)
+            reducing = target_qty * current >= 0 and abs(target_qty) < abs(current)
+            if min_notional > 0 and reducing and 0 < abs(target_qty) * px < min_notional:
+                target_qty = 0.0  # what would remain is below the venue minimum: close it fully
             dq = target_qty - current
             if dq != 0:
-                closing = target_qty == 0
-                if not closing and equity > 0 and abs(dq) * px / equity < self.min_trade_weight:
-                    self.issue(ts_ms, "BELOW_MIN_TRADE", sym,
-                                f"change of {abs(dq) * px / equity:.6f} of equity is below {self.min_trade_weight}", key)
+                change = abs(dq) * px / equity if equity > 0 else 0.0
+                if target_qty != 0 and change < self.min_trade_weight:
+                    if change >= DRIFT:  # smaller changes are only equity drift re-sizing a held weight
+                        self.issue(ts_ms, "BELOW_MIN_TRADE", sym,
+                                   f"change of {change:.6f} of equity is below {self.min_trade_weight}", key)
+                elif not reducing and min_notional > 0 and abs(dq) * px < min_notional:
+                    # the venue would refuse it; the target stays, so later messages accumulate the change
+                    self.issue(ts_ms, "BELOW_MIN_NOTIONAL", sym,
+                               f"order of {abs(dq) * px:.2f} is below the minimum notional {min_notional:g}", key)
                 else:
                     self._trade(ts_ms, sym, dq, px, "target", key)
             self._replace_stops(ts_ms, sym, pos.get("stops") or [], unit, equity, px, key)
@@ -370,6 +391,8 @@ class Ledger:
             "costs": {k: [list(b) for b in v] if k == "buckets" else v for k, v in asdict(self.costs).items()},
             "min_trade_weight": self.min_trade_weight,
             "steps": dict(self.steps),
+            "min_notional": dict(self.min_notional),
+            "default_min_notional": self.default_min_notional,
             "cash": self.cash,
             "qty": dict(self.qty),
             "last_mark": dict(self.last_mark),
@@ -392,7 +415,8 @@ class Ledger:
         costs = dict(data["costs"])
         costs["buckets"] = tuple(tuple(b) for b in costs["buckets"])
         led = cls(equity0=data["equity0"], costs=CostModel(**costs), min_trade_weight=data["min_trade_weight"],
-                  steps=dict(data["steps"]))
+                  steps=dict(data["steps"]), min_notional=dict(data.get("min_notional", {})),
+                  default_min_notional=data.get("default_min_notional", 0.0))
         led.cash = data["cash"]
         led.qty = dict(data["qty"])
         led.last_mark = dict(data["last_mark"])
@@ -413,6 +437,8 @@ class Ledger:
             "fees": self.fees,
             "slippage": self.slippage,
             "funding": self.funding_total,
+            "venue_rules": {"steps": len(self.steps), "min_notional": len(self.min_notional),
+                            "default_min_notional": self.default_min_notional},
             "fills": len(self.fills),
             "stop_events": len(self.stop_events),
         }
