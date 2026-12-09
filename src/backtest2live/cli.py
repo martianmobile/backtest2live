@@ -107,8 +107,9 @@ def build_parser():
 
     tg = sub.add_parser(
         "targets",
-        help="Target-position messages for a strategy that runs on its own server: check one before sending",
-        description="Tools for the targets/v1 contract. Needs Python 3.12+ and the targets extra.",
+        help="Target-position messages for a strategy that runs on its own server: check, replay, send",
+        description="Tools for the targets/v1 contract: validate, replay, send. validate and the local checks in send "
+                    "need Python 3.12+ and the targets extra; replay runs anywhere.",
     )
     targets.add_arguments(tg)
     return p

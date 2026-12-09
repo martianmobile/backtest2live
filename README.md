@@ -77,6 +77,7 @@ Each check below takes one of these on your own files: `fill-gap` re-runs your r
 | [`bt2live preflight`](#preflight-every-check-in-one-report) | Every check above in one report: out-of-sample, execution realism, capacity, risk, each **pass / warn / fail / not run**. |
 | [`bt2live tearsheet`](#tearsheet-one-sheet-labelled-with-where-its-numbers-came-from) | One shareable performance sheet (Markdown, HTML, JSON) whose header says where the numbers came from: **backtest** or **self-reported live**. |
 | [`bt2live targets validate`](#targets-validate-check-a-target-position-message-before-you-send-it) | For a strategy that runs on its own server and sends target positions: check a `targets/v1` message offline with the receiver's own checks, codes and field paths → **PASS / REJECT**. Python 3.12+. |
+| [`bt2live targets replay`](#targets-replay-price-your-message-history-with-the-paper-ledger) | Price your history of `targets/v1` messages with the paper ledger on the Binance USD-M public archive and compare with your own daily returns → **REPRODUCED / CLOSE / DIVERGENT**. `send`, `state` and `command` talk to the paper API with the same package. |
 
 `bt2live mcp` serves `convergence`, `fill-gap` and `cost-gap` as MCP tools ([Install](#install)).
 
@@ -416,6 +417,50 @@ bt2live targets validate today.json --previous yesterday.json --max-gross 5 --js
 ```
 
 Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols a revision would trade (a revision that changes only stops trades nothing). Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops; the receiver returns those as warnings. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
+
+## `targets replay`: price your message history with the paper ledger
+
+Before a strategy goes to paper, check that the paper ledger reproduces your own backtest. Have your engine write one `targets/v1` message per historical rebalance, one per line (JSON Lines), with `sent_at` set to when you would have sent it. Then:
+
+```bash
+bt2live targets replay messages.jsonl --compare my_daily_returns.csv --out replay/
+bt2live targets replay examples/targets_history.jsonl      # a 7-day example history
+```
+
+`replay` downloads what it needs from [data.binance.vision](https://data.binance.vision) on your machine and caches it: 1-minute trade and mark-price klines and funding rates. Your code and data stay with you. It runs the ledger the paper service runs, at the same version:
+
+- each message trades at the open of the first 1-minute bar that starts after its `sent_at` (on paper, after our receipt time); `weight` targets convert with the book's equity and that price; a symbol held before and missing from a message is closed;
+- stops are reduce-only, trigger on the 1-minute mark-price high or low, fill at the worse of the trigger and the bar's open, and stay spent;
+- funding is paid on the position held at each funding time; a contract whose data stops is closed at its last mark;
+- costs are versioned settings: 5 bp taker, and slippage by liquidity (half-spread 1 / 3 / 8 bp for prior-day quote volume above 500M / 100M / below, plus a square-root impact term). `--taker-bps`, `--slippage none` and `--equity` change them.
+
+`--compare` takes a CSV with a date column and a `return` column (daily, as a fraction) or an `equity` column. The report gives daily correlation, tracking error, both cumulative returns and the gap split into fees, slippage, funding and a residual (fill timing, sizing, stops and anything your simulator does differently). Verdict: **REPRODUCED** when correlation is at least 0.95 and the gap is under 10% of your cumulative return, **CLOSE** up to 25%, **DIVERGENT** beyond. It is advisory: it says whether the mechanics line up, not whether the strategy is good. `--out` writes `fills.csv`, `stops.csv`, `funding.csv`, `equity.csv`, `issues.csv` and `report.json`. Exit code: 0 REPRODUCED or no comparison, 1 CLOSE, 2 DIVERGENT, 3 error.
+
+The ledger is `backtest2live.targets.ledger`: standard library only, no clock and no network, driven by the bars you pass in. With the targets extra installed, each message is also checked with the receiver's checks, and lines it would reject are reported and skipped.
+
+### Sending to paper
+
+The paper API is plain HTTPS REST; `TargetsClient` wraps it with the local checks, auth, retries and idempotent resends, and the CLI sits on top:
+
+```python
+from backtest2live.targets import TargetsClient
+
+client = TargetsClient(base_url, key=os.environ["MM_TARGETS_KEY"], strategy_id="my-strategy")
+reply = client.send(message)    # checks locally, POSTs, retries on network errors and 5xx
+state = client.state()          # positions, live stops, stops fired since your last message
+client.command("flatten")       # or pause / resume
+```
+
+```bash
+export MM_TARGETS_URL=... MM_TARGETS_STRATEGY=my-strategy MM_TARGETS_KEY=...
+bt2live targets send today.json     # exit 0 accepted, 1 rejected
+bt2live targets state
+bt2live targets command flatten
+```
+
+Resending is safe: the same `as_of`, `revision` and body is one message, and a command keeps its `command_id` across retries.
+
+Not writing Python? Call the REST API directly; `bt2live targets schema` prints the JSON Schemas of the message, the book command and the reply.
 
 ## Limitations
 
