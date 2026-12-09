@@ -60,7 +60,7 @@ jobs:
       - run: pytest -q tests/test_run.py tests/test_replay.py
 
   targets-extra:
-    # bt2live targets validate with the targets/v1 contract installed from PyPI (Python 3.12+ only)
+    # bt2live targets (validate, replay checks, client checks, schema) with the targets/v1 contract from PyPI (Python 3.12+ only)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -70,7 +70,7 @@ jobs:
       - run: pip install -e '.[test,targets]'
       - name: The contract is installed, so the targets tests are not skipped
         run: python -c "import trading_engine_interface.targets"
-      - run: pytest -q tests/test_targets.py
+      - run: pytest -q tests/test_targets.py tests/test_targets_ledger.py tests/test_targets_client.py
       - run: bt2live targets validate examples/targets_message.json
 
   package:
