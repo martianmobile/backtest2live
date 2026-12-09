@@ -34,9 +34,7 @@ EXTRA_HINT = (
 )
 
 
-def add_arguments(p):
-    sub = p.add_subparsers(dest="targets_command", metavar="<action>", parser_class=type(p))
-    sub.required = True
+def add_arguments(sub):
     v = sub.add_parser(
         "validate",
         help="Check a target message against the targets/v1 contract, offline",
