@@ -76,6 +76,7 @@ Each check below takes one of these on your own files: `fill-gap` re-runs your r
 | [`bt2live convergence`](#convergence-has-your-variant-sweep-converged) | Read a variant parameter sweep → measure dispersion, IS/OOS rank stability, and parameter-plateau structure → verdict: **CONVERGED / ITERATE / KILL**. |
 | [`bt2live preflight`](#preflight-every-check-in-one-report) | Every check above in one report: out-of-sample, execution realism, capacity, risk, each **pass / warn / fail / not run**. |
 | [`bt2live tearsheet`](#tearsheet-one-sheet-labelled-with-where-its-numbers-came-from) | One shareable performance sheet (Markdown, HTML, JSON) whose header says where the numbers came from: **backtest** or **self-reported live**. |
+| [`bt2live targets validate`](#targets-validate-check-a-target-position-message-before-you-send-it) | For a strategy that runs on its own server and sends target positions: check a `targets/v1` message offline with the receiver's own checks, codes and field paths → **PASS / REJECT**. Python 3.12+. |
 
 `bt2live mcp` serves `convergence`, `fill-gap` and `cost-gap` as MCP tools ([Install](#install)).
 
@@ -403,6 +404,18 @@ A third level, a live pilot recorded by Martian Mobile on its own infrastructure
 Input is an equity curve (`ts`, `equity`) or an order log with a `pnl` column plus `--capital` (equity is then capital plus realized P&L; open positions are not marked). The sheet has total return, CAGR, annualized volatility and Sharpe (from daily closes, shown from 30 days of returns), max drawdown and the longest time under water, MAR, the worst day / 7 / 30 days, and monthly returns; from an order log also profit factor, turnover, fees (with a `fee` column) and time in market. `--assumption` lists the fill model and costs, and `--check` cites a `bt2live … --json` result (fill-gap, cost-gap, convergence) with its verdict. `--out sheet` writes `sheet.html` (print it to PDF from the browser) and `sheet.json`; the footer carries the SHA-256 of the JSON without its hash field, so a reader can check the numbers were not edited. Nothing leaves your machine.
 
 ---
+
+## `targets validate`: check a target-position message before you send it
+
+A strategy can run on its own server and send the book it wants to hold to a paper ledger: a full snapshot of signed targets per symbol, with reduce-only stops per lot. The message format is the `targets/v1` contract in [`trading-engine-interface`](https://pypi.org/project/trading-engine-interface/). `validate` runs the receiver's checks on your machine, with the same error codes and field paths, so you can build and test your sender before anything is connected.
+
+```bash
+pip install 'backtest2live[targets]'
+bt2live targets validate examples/targets_message.json
+bt2live targets validate today.json --previous yesterday.json --max-gross 5 --json
+```
+
+Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols a revision would trade (a revision that changes only stops trades nothing). Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops; the receiver returns those as warnings. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
 
 ## Limitations
 
