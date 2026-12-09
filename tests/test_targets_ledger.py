@@ -1,6 +1,7 @@
 """The targets/v1 paper ledger, the replay loop and the comparison. Standard library only, no network."""
 
 import json
+from pathlib import Path
 from datetime import date, timedelta
 
 import pytest
@@ -378,3 +379,8 @@ def test_checkpoint_without_history_keeps_state_and_records_continue():
     assert first.stop_events + resumed.stop_events == whole.stop_events
     assert first.funding + resumed.funding == whole.funding
     assert resumed.checkpoint(history=False) == whole.checkpoint(history=False)
+
+
+def test_example_history_loads_with_no_rejected_lines():
+    events, rejected = rp.load_events(str(Path(__file__).parent.parent / "examples" / "targets_history.jsonl"), log=lambda s: None)
+    assert rejected == [] and len(events) == 7

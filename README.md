@@ -424,6 +424,7 @@ Before a strategy goes to paper, check that the paper ledger reproduces your own
 
 ```bash
 bt2live targets replay messages.jsonl --compare my_daily_returns.csv --out replay/
+bt2live targets replay examples/targets_history.jsonl      # a 7-day example history
 ```
 
 `replay` downloads what it needs from [data.binance.vision](https://data.binance.vision) on your machine and caches it: 1-minute trade and mark-price klines and funding rates. Your code and data stay with you. It runs the ledger the paper service runs, at the same version:
@@ -458,6 +459,8 @@ bt2live targets command flatten
 ```
 
 Resending is safe: the same `as_of`, `revision` and body is one message, and a command keeps its `command_id` across retries.
+
+Not writing Python? Call the REST API directly; `bt2live targets schema` prints the JSON Schemas of the message, the book command and the reply.
 
 ## Limitations
 

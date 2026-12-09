@@ -168,3 +168,9 @@ def test_cli_send_needs_a_key(tmp_path, monkeypatch, capsys):
     path.write_text(json.dumps(MESSAGE))
     assert cli.main(["targets", "send", str(path), "--url", "https://x", "--strategy-id", "s1"]) == 3
     assert "MM_TARGETS_KEY" in capsys.readouterr().err
+
+
+@needs_contract
+def test_cli_schema_prints_the_three_schemas(capsys):
+    assert cli.main(["targets", "schema"]) == 0
+    assert set(json.loads(capsys.readouterr().out)) == {"target_message", "book_command", "reply"}

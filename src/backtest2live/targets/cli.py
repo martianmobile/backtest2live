@@ -18,6 +18,11 @@ def add_arguments(p):
     validate.add_arguments(sub)
     replay.add_arguments(sub)
 
+    sc = sub.add_parser("schema", help="Print the targets/v1 JSON Schemas, for senders in other languages",
+                        description="Print the JSON Schemas of the target message, book command and reply. "
+                                    "Needs Python 3.12+ and the targets extra.")
+    sc.set_defaults(run=run_schema)
+
     s = sub.add_parser("send", help="Send a target message (checks it first)",
                        description="POST a targets/v1 message. Runs the receiver's checks first and sends nothing "
                                    "if they fail. Exit code: 0 accepted, 1 rejected, 3 error.")
@@ -101,4 +106,10 @@ def run_get(args):
         _dump(getattr(client, args.leaf)())
     except TargetsError as e:
         raise SystemExit(f"error: {e}")
+    return 0
+
+
+def run_schema(args):
+    contract = validate._contract()
+    print(json.dumps(contract.json_schemas(), indent=2))
     return 0
