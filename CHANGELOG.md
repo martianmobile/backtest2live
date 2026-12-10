@@ -1,3 +1,10 @@
+# [0.14.0](https://github.com/martianmobile/backtest2live/compare/v0.13.0...v0.14.0) (2026-12-10)
+
+
+### Features
+
+* targets replay venue rules (step, min notional), non-ASCII contracts and archive fixes ([#50](https://github.com/martianmobile/backtest2live/issues/50)) ([b543487](https://github.com/martianmobile/backtest2live/commit/b54348702bab3d6e94604d23c8f31cb1ee7d3bbc)), closes [#47](https://github.com/martianmobile/backtest2live/issues/47)
+
 # [0.13.0](https://github.com/martianmobile/backtest2live/compare/v0.12.0...v0.13.0) (2026-12-09)
 
 
