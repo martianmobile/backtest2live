@@ -170,6 +170,10 @@ def render(result, daily, comparison):
         f"{_pct(-s['fees'] / s['equity0'])}, slippage {_pct(-s['slippage'] / s['equity0'])}, funding "
         f"{_pct(s['funding'] / s['equity0'])}",
     ]
+    no_funding = [n for n in result["notes"] if n.startswith("funding for")]
+    if no_funding:
+        lines.append(f"WARNING       funding not applied for {len(no_funding)} symbol-month(s); the result and gap "
+                     "leave it out (see notes)")
     if result["rejected_lines"]:
         lines.append(f"Rejected      {len(result['rejected_lines'])} lines (see above); they did not trade")
     if result["issues"]:

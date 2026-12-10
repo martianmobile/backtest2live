@@ -218,11 +218,42 @@ def test_replay_prices_daily_equity_and_funding(tmp_path):
 
 def test_replay_settles_a_symbol_whose_data_stops(tmp_path):
     d0 = date(2026, 11, 1)
-    prices = {"XYZUSDT": {d0: 2.0}}
-    events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1")]), log=lambda s: None)
+    prices = {"XYZUSDT": {d0: 2.0}, "ETHUSDT": 2000.0}
+    events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1", ETHUSDT="0.1")]), log=lambda s: None)
     led = Ledger(costs=FREE)
     rp.replay(events, FakeMarket(prices), led, end_day=d0 + timedelta(days=1), log=lambda s: None)
-    assert led.positions() == {} and led.fills[-1].reason == "settle"
+    assert "XYZUSDT" not in led.positions() and led.fills[-1].reason == "settle"
+    assert "NO_DATA_SETTLED" in [i.code for i in led.issues]
+
+
+def test_a_day_with_no_data_for_any_symbol_ends_the_replay_instead_of_settling(tmp_path):
+    d0 = date(2026, 11, 1)
+    prices = {"XYZUSDT": {d0: 2.0}, "ETHUSDT": {d0: 2000.0}}
+    events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1", ETHUSDT="0.1")]), log=lambda s: None)
+    led = Ledger(costs=FREE)
+    market = FakeMarket(prices)
+    daily = rp.replay(events, market, led, end_day=d0 + timedelta(days=2), log=lambda s: None,
+                      today=d0 + timedelta(days=2))
+    assert [d for d, _ in daily] == [d0]
+    assert set(led.positions()) == {"XYZUSDT", "ETHUSDT"} and "not published" in market.notes[0]
+
+
+def test_a_day_with_no_data_before_more_messages_is_an_error(tmp_path):
+    d0 = date(2026, 11, 1)
+    rows = [msg(ETHUSDT="0.1"), msg(as_of="2026-11-03", sent_at="2026-11-03T00:10:00Z", ETHUSDT="0.2")]
+    events, _ = rp.load_events(write_jsonl(tmp_path, rows), log=lambda s: None)
+    market = FakeMarket({"ETHUSDT": {d0: 2000.0, d0 + timedelta(days=2): 2000.0}})
+    with pytest.raises(SystemExit, match="no data"):
+        rp.replay(events, market, Ledger(costs=FREE), log=lambda s: None, today=d0 + timedelta(days=3))
+
+
+def test_a_single_contract_book_whose_data_stops_mid_history_is_settled(tmp_path):
+    d0 = date(2026, 11, 1)
+    events, _ = rp.load_events(write_jsonl(tmp_path, [msg(XYZUSDT="0.1")]), log=lambda s: None)
+    led = Ledger(costs=FREE)
+    daily = rp.replay(events, FakeMarket({"XYZUSDT": {d0: 2.0}}), led, end_day=d0 + timedelta(days=2),
+                      log=lambda s: None, today=d0 + timedelta(days=30))
+    assert len(daily) == 3 and led.positions() == {}
     assert "NO_DATA_SETTLED" in [i.code for i in led.issues]
 
 
@@ -384,3 +415,147 @@ def test_checkpoint_without_history_keeps_state_and_records_continue():
 def test_example_history_loads_with_no_rejected_lines():
     events, rejected = rp.load_events(str(Path(__file__).parent.parent / "examples" / "targets_history.jsonl"), log=lambda s: None)
     assert rejected == [] and len(events) == 7
+
+
+# --- venue rules ------------------------------------------------------------------
+
+def test_min_notional_skips_small_opens_and_accumulates_them():
+    led = Ledger(costs=FREE, equity0=5_000.0, min_trade_weight=0.0, default_min_notional=5.0)
+    issues = led.apply_targets(msg(XYZUSDT="0.0008"), T0, {"XYZUSDT": 2.0})  # 4 USDT
+    assert [i.code for i in issues] == ["BELOW_MIN_NOTIONAL"] and led.fills == []
+    led.apply_targets(msg(revision=2, XYZUSDT="0.0012"), T0, {"XYZUSDT": 2.0})  # 6 USDT: the whole target trades
+    assert led.positions()["XYZUSDT"] == pytest.approx(3.0)
+
+
+def test_min_notional_lets_reductions_trade_and_closes_a_small_remainder():
+    led = Ledger(costs=FREE, equity0=5_000.0, min_trade_weight=0.0, default_min_notional=5.0)
+    led.apply_targets(msg(XYZUSDT="0.01"), T0, {"XYZUSDT": 2.0})  # 50 USDT, 25 units
+    led.apply_targets(msg(revision=2, XYZUSDT="0.0096"), T0, {"XYZUSDT": 2.0})  # reduce by 2 USDT: allowed
+    assert led.positions()["XYZUSDT"] == pytest.approx(24.0)
+    led.apply_targets(msg(revision=3, XYZUSDT="0.0006"), T0, {"XYZUSDT": 2.0})  # 3 USDT would remain: close
+    assert led.positions() == {}
+
+
+def test_per_symbol_min_notional_and_step_rounding():
+    led = Ledger(costs=FREE, min_trade_weight=0.0, steps={"BTCUSDT": 0.001}, min_notional={"BTCUSDT": 100.0})
+    issues = led.apply_targets(msg(BTCUSDT="0.0009", ETHUSDT="0.0009"), T0, {"BTCUSDT": 60_000.0, "ETHUSDT": 2000.0})
+    assert [i.code for i in issues] == ["BELOW_MIN_NOTIONAL"]  # BTC 90 USDT under its 100; ETH has no rule
+    assert set(led.positions()) == {"ETHUSDT"}
+    led.apply_targets(msg(revision=2, BTCUSDT="0.0019"), T0, {"BTCUSDT": 60_000.0})
+    assert led.positions()["BTCUSDT"] == pytest.approx(0.003)  # 0.003166 rounded down to the step
+
+
+def test_equity_drift_resizing_raises_no_issue():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    led.cash += 1.0  # equity moved a little; the same weight now wants a tiny change
+    assert led.apply_targets(msg(revision=2, ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0}) == []
+
+
+def test_checkpoint_keeps_venue_rules():
+    led = Ledger(steps={"BTCUSDT": 0.001}, min_notional={"BTCUSDT": 100.0}, default_min_notional=5.0)
+    back = Ledger.restore(json.loads(json.dumps(led.checkpoint())))
+    assert back.steps == led.steps and back.min_notional == led.min_notional and back.default_min_notional == 5.0
+
+
+def test_load_exchange_info(tmp_path):
+    info = {"symbols": [
+        {"symbol": "BTCUSDT", "filters": [{"filterType": "LOT_SIZE", "stepSize": "0.001"},
+                                          {"filterType": "MARKET_LOT_SIZE", "stepSize": "0.002"},
+                                          {"filterType": "MIN_NOTIONAL", "notional": "100"}]},
+        {"symbol": "\u725b\u6765USDT", "filters": [{"filterType": "LOT_SIZE", "stepSize": "1"},
+                                                    {"filterType": "MIN_NOTIONAL", "notional": "5"}]},
+    ]}
+    p = tmp_path / "info.json"
+    p.write_text(json.dumps(info))
+    steps, mins = rp.load_exchange_info(str(p))
+    assert steps == {"BTCUSDT": 0.002, "\u725b\u6765USDT": 1.0}
+    assert mins == {"BTCUSDT": 100.0, "\u725b\u6765USDT": 5.0}
+
+
+# --- archive ---------------------------------------------------------------------
+
+def test_archive_url_quotes_non_ascii_symbols(tmp_path, monkeypatch):
+    from backtest2live.targets import data
+
+    seen = []
+
+    def fake_urlopen(url, timeout):
+        seen.append(url)
+        raise data.urllib.error.HTTPError(url, 404, "nf", None, None)
+
+    monkeypatch.setenv("BT2LIVE_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(Missing):
+        data.ArchiveMarket(log=lambda s: None).day("\u725b\u6765USDT", date(2026, 12, 3))
+    assert seen[0].isascii() and "%E7%89%9B%E6%9D%A5USDT" in seen[0]
+
+
+def test_monthly_file_is_split_into_days_on_disk(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from backtest2live.targets import data
+
+    d1 = day_start_ms(date(2026, 10, 1))
+    rows = ["open_time,open,high,low,close,volume,close_time,quote_volume"]
+    for day in range(2):
+        for m in range(3):
+            t = d1 + day * 86_400_000 + m * 60_000
+            rows.append(f"{t},{100 + day},{101 + day},{99 + day},{100.5 + day},1,{t + 59_999},{1000 * (m + 1)}")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x.csv", "\n".join(rows) + "\n")
+    body = buf.getvalue()
+    import hashlib
+
+    calls = []
+
+    class Resp(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(url, timeout):
+        calls.append(url)
+        if url.endswith(".CHECKSUM"):
+            return Resp(f"{hashlib.sha256(body).hexdigest()}  x.zip".encode())
+        return Resp(body)
+
+    monkeypatch.setenv("BT2LIVE_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.urllib.request, "urlopen", fake_urlopen)
+    market = data.ArchiveMarket(log=lambda s: None)
+    b = market.day("ETHUSDT", date(2026, 10, 2))
+    assert b.open[0] == 101 and b.mark_close[2] == 101.5 and b.day_quote_volume() == 6000
+    n = len(calls)
+    assert market.day("ETHUSDT", date(2026, 10, 1)).open[1] == 100
+    assert len(calls) == n  # read from the per-day files, no new download
+    with pytest.raises(Missing):
+        market.day("ETHUSDT", date(2026, 10, 5))
+
+
+def test_render_warns_when_funding_was_not_applied():
+    led = Ledger(costs=FREE)
+    result = {"replay": led.summary(), "messages": 1, "rejected_lines": [], "issues": {},
+              "notes": ["funding for ETHUSDT 2026-12 is not in the archive; not applied"]}
+    text = cmp.render(result, [(date(2026, 12, 1), 100_000.0)], None)
+    assert "WARNING       funding not applied for 1 symbol-month" in text
+
+
+def test_cli_replay_takes_venue_rules(tmp_path, monkeypatch):
+    d0, prices, path = _history(tmp_path)
+    monkeypatch.setattr(rp, "ArchiveMarket", lambda offline, log: FakeMarket(prices))
+    info = tmp_path / "info.json"
+    info.write_text(json.dumps({"symbols": [{"symbol": "ETHUSDT", "filters": [
+        {"filterType": "LOT_SIZE", "stepSize": "1"}, {"filterType": "MIN_NOTIONAL", "notional": "5"}]}]}))
+    out = tmp_path / "o"
+    assert cli.main(["targets", "replay", path, "--exchange-info", str(info), "--min-notional", "5", "--equity",
+                     "10000", "--out", str(out), "--end", str(d0 + timedelta(days=8))]) == 0
+    report = json.loads((out / "report.json").read_text())
+    assert report["replay"]["venue_rules"] == {"steps": 1, "min_notional": 1, "default_min_notional": 5.0}
+    qtys = [float(r.split(",")[2]) for r in (out / "fills.csv").read_text().splitlines()[1:]]
+    assert all(q == int(q) for q in qtys)  # rounded to the 1-unit step

@@ -20,8 +20,10 @@ import io
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
+from array import array
 from datetime import date, datetime, timedelta, timezone
 
 ARCHIVE = "https://data.binance.vision/data/futures/um"
@@ -66,15 +68,27 @@ def _rows(raw):
             yield row
 
 
-def _read_zip(path):
+def _iter_zip(path):
     try:
         with zipfile.ZipFile(path) as z:
-            name = z.namelist()[0]
-            with z.open(name) as raw:
-                return list(_rows(raw))
+            with z.open(z.namelist()[0]) as raw:
+                yield from _rows(raw)
     except zipfile.BadZipFile:
         os.remove(path)
         raise SystemExit(f"error: {path} is not a valid zip; it was removed, run again to re-download")
+
+
+def _read_zip(path):
+    return list(_iter_zip(path))
+
+
+FIELDS = 6  # open_time, open, high, low, close, quote_volume
+EPOCH_ORDINAL = date(1970, 1, 1).toordinal()
+
+
+def _row_values(row):
+    return (float(row[0]), float(row[1]), float(row[2]), float(row[3]), float(row[4]),
+            float(row[7]) if len(row) > 7 and row[7] else 0.0)
 
 
 class ArchiveMarket:
@@ -86,7 +100,7 @@ class ArchiveMarket:
         self.funding_api = funding_api
         self.notes = []
         self._funding = {}
-        self._months = {}
+        self._no_month = set()  # (kind, symbol, year, month) with no monthly file: use daily files
 
     def _file(self, rel, required=True):
         path = os.path.join(cache_dir(), "data.binance.vision", "data", "futures", "um", rel)
@@ -96,7 +110,7 @@ class ArchiveMarket:
             if not required:
                 raise Missing(rel)
             raise SystemExit(f"error: {rel} is not cached and --offline is set (cache: {cache_dir()})")
-        url = f"{ARCHIVE}/{rel}"
+        url = f"{ARCHIVE}/{urllib.parse.quote(rel)}"  # symbols can be non-ASCII, e.g. Chinese-named contracts
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.log(f"downloading {url}")
         try:
@@ -118,44 +132,69 @@ class ArchiveMarket:
         os.replace(tmp, path)
         return path
 
-    def _kline_rows(self, kind, symbol, day):
-        """Rows for one day: from the monthly file for a finished month (one download a month), else the daily file."""
+    def _split_month(self, kind, symbol, year, month):
+        """Split a finished month's zip into one compact file per day on disk, once. Returns the folder."""
+        folder = os.path.join(cache_dir(), "days", kind, symbol, f"{year}-{month:02d}")
+        done = os.path.join(folder, ".done")
+        if os.path.exists(done):
+            return folder
+        rel = f"monthly/{kind}/{symbol}/1m/{symbol}-1m-{year}-{month:02d}.zip"
+        path = self._file(rel)  # raises Missing when the archive has no file for the month
+        os.makedirs(folder, exist_ok=True)
+        by_day = {}
+        for row in _iter_zip(path):
+            by_day.setdefault(int(row[0]) // DAY_MS, array("d")).extend(_row_values(row))
+        for d, values in by_day.items():
+            name = os.path.join(folder, f"{date.fromordinal(EPOCH_ORDINAL + d).isoformat()}.bin")
+            with open(name + ".part", "wb") as fh:
+                values.tofile(fh)
+            os.replace(name + ".part", name)
+        open(done, "w").close()
+        return folder
+
+    def _kline_values(self, kind, symbol, day):
+        """Flat array of (open_time, open, high, low, close, quote_volume) for one day.
+
+        A finished month is downloaded once as a monthly file and split into per-day files on disk, so memory
+        stays at one day per symbol however long the replay is. The current month reads daily files.
+        """
         today = date.today()
         if (day.year, day.month) < (today.year, today.month):
             key = (kind, symbol, day.year, day.month)
-            if key not in self._months:
-                if len(self._months) > 256:
-                    self._months.clear()
-                rel = f"monthly/{kind}/{symbol}/1m/{symbol}-1m-{day.year}-{day.month:02d}.zip"
+            folder = None
+            if key not in self._no_month:
                 try:
-                    by_day = {}
-                    for row in _read_zip(self._file(rel)):
-                        by_day.setdefault(int(row[0]) // DAY_MS, []).append(row)
-                    self._months[key] = by_day
+                    folder = self._split_month(kind, symbol, day.year, day.month)
                 except Missing:
-                    self._months[key] = None
-            by_day = self._months[key]
-            if by_day is not None:
-                rows = by_day.get(day_start_ms(day) // DAY_MS)
-                if rows is None:
+                    self._no_month.add(key)
+            if folder is not None:
+                name = os.path.join(folder, f"{day.isoformat()}.bin")
+                if not os.path.exists(name):
                     raise Missing(f"{kind} {symbol} {day}")
-                return rows
-        return _read_zip(self._file(f"daily/{kind}/{symbol}/1m/{symbol}-1m-{day.isoformat()}.zip"))
+                values = array("d")
+                with open(name, "rb") as fh:
+                    values.frombytes(fh.read())
+                return values
+        values = array("d")
+        for row in _iter_zip(self._file(f"daily/{kind}/{symbol}/1m/{symbol}-1m-{day.isoformat()}.zip")):
+            values.extend(_row_values(row))
+        return values
 
     def day(self, symbol, day):
         """DayBars for one symbol and day, or raise Missing when the archive has no bars for it."""
         start = day_start_ms(day)
         bars = DayBars()
         for kind, prefix in (("klines", ""), ("markPriceKlines", "mark_")):
-            for row in self._kline_rows(kind, symbol, day):
-                m = (int(row[0]) - start) // MINUTE_MS
+            v = self._kline_values(kind, symbol, day)
+            for i in range(0, len(v), FIELDS):
+                m = (int(v[i]) - start) // MINUTE_MS
                 if 0 <= m < 1440:
-                    getattr(bars, prefix + "open")[m] = float(row[1])
-                    getattr(bars, prefix + "high")[m] = float(row[2])
-                    getattr(bars, prefix + "low")[m] = float(row[3])
-                    getattr(bars, prefix + "close")[m] = float(row[4])
-                    if not prefix and len(row) > 7:
-                        bars.quote_volume[m] = float(row[7])
+                    getattr(bars, prefix + "open")[m] = v[i + 1]
+                    getattr(bars, prefix + "high")[m] = v[i + 2]
+                    getattr(bars, prefix + "low")[m] = v[i + 3]
+                    getattr(bars, prefix + "close")[m] = v[i + 4]
+                    if not prefix:
+                        bars.quote_volume[m] = v[i + 5]
         return bars
 
     def funding(self, symbol, month):
@@ -181,7 +220,8 @@ class ArchiveMarket:
         if not self.funding_api or self.offline:
             self.notes.append(note + "; not applied")
             return []
-        url = f"{FUNDING_API}?symbol={symbol}&startTime={start}&endTime={end - 1}&limit=1000"
+        query = urllib.parse.urlencode({"symbol": symbol, "startTime": start, "endTime": end - 1, "limit": 1000})
+        url = f"{FUNDING_API}?{query}"
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
                 data = json.loads(r.read())

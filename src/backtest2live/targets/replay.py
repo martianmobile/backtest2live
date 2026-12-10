@@ -121,7 +121,10 @@ def _symbols(body):
     return {p["symbol"] for p in body.get("positions", [])}
 
 
-def replay(events, market, ledger, end_day=None, log=print):
+UNPUBLISHED_DAYS = 2  # the archive publishes a day after it ends, sometimes hours late
+
+
+def replay(events, market, ledger, end_day=None, log=print, today=None):
     """Drive the ledger over the archive bars. Returns daily rows [(date, equity)]."""
     if not events:
         _fail("no messages to replay")
@@ -131,6 +134,8 @@ def replay(events, market, ledger, end_day=None, log=print):
     if end_day < last_event:
         _fail(f"--end {end_day} is before the last message ({last_event})")
 
+    today = today or datetime.now(timezone.utc).date()
+    recent = today - timedelta(days=UNPUBLISHED_DAYS)
     queue = list(events)
     paused, latest = False, None
     daily = []
@@ -154,21 +159,30 @@ def replay(events, market, ledger, end_day=None, log=print):
         for _, kind, body in todays:
             if kind == "targets":
                 needed |= _symbols(body)
-        bars = {}
+        bars, missing = {}, []
         for sym in sorted(needed):
             try:
                 bars[sym] = market.day(sym, day)
             except Missing:
-                held = ledger.qty.get(sym, 0.0)
-                if held:
-                    px = ledger.last_mark.get(sym)
-                    if px is None:
-                        ledger.issue(start, "NO_DATA", sym, f"no archive data on {day} and no earlier mark; kept")
-                        continue
-                    ledger.settle(sym, start, px, "settle")
-                    ledger.issue(start, "NO_DATA_SETTLED", sym,
-                                 f"no archive data on {day}; closed at the last mark {px} (delisted?)")
-                continue
+                missing.append(sym)
+        if missing and not bars and day >= recent:
+            # No symbol has data on a recent day: the archive has not published it yet, not a mass delisting.
+            if queue or todays:
+                _fail(f"the archive has no data for {day} for any of {len(missing)} symbols, and messages follow it")
+            market.notes.append(f"the archive has no data for {day} yet (not published); the replay ends on "
+                                f"{day - timedelta(days=1)}")
+            break
+        for sym in missing:
+            held = ledger.qty.get(sym, 0.0)
+            if held:
+                px = ledger.last_mark.get(sym)
+                if px is None:
+                    ledger.issue(start, "NO_DATA", sym, f"no archive data on {day} and no earlier mark; kept")
+                    continue
+                ledger.settle(sym, start, px, "settle")
+                ledger.issue(start, "NO_DATA_SETTLED", sym,
+                             f"no archive data on {day}; closed at the last mark {px} (delisted?)")
+        for sym in bars:
             if sym not in volume_known:
                 try:
                     ledger.set_liquidity(sym, market.day(sym, day - timedelta(days=1)).day_quote_volume())
@@ -218,7 +232,7 @@ def replay(events, market, ledger, end_day=None, log=print):
 
 
 def _write_csv(path, rows, header):
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(header)
         w.writerows(rows)
@@ -247,8 +261,31 @@ def write_outputs(out, ledger, daily, result):
     _write_csv(os.path.join(out, "issues.csv"),
                [(_iso(i.ts_ms), i.code, i.symbol, i.message, i.detail) for i in ledger.issues],
                ["time", "code", "symbol", "message", "detail"])
-    with open(os.path.join(out, "report.json"), "w") as fh:
-        json.dump(result, fh, indent=2, default=str)
+    with open(os.path.join(out, "report.json"), "w", encoding="utf-8") as fh:
+        json.dump(result, fh, indent=2, default=str, ensure_ascii=False)
+
+
+def load_exchange_info(path):
+    """Quantity step (MARKET_LOT_SIZE, else LOT_SIZE) and minimum notional per symbol from Binance exchangeInfo."""
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        _fail(f"cannot read --exchange-info {path}: {e}")
+    steps, min_notional = {}, {}
+    for sym in data.get("symbols", []):
+        filters = {f.get("filterType"): f for f in sym.get("filters", [])}
+        lot = filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE") or {}
+        try:
+            if float(lot.get("stepSize", 0)) > 0:
+                steps[sym["symbol"]] = float(lot["stepSize"])
+            notional = filters.get("MIN_NOTIONAL", {}).get("notional")
+            if notional is not None and float(notional) > 0:
+                min_notional[sym["symbol"]] = float(notional)
+        except (KeyError, TypeError, ValueError) as e:
+            _fail(f"--exchange-info {path}: unreadable filters for {sym.get('symbol')}: {e}")
+    if not steps:
+        _fail(f"--exchange-info {path} lists no contracts with a LOT_SIZE filter")
+    return steps, min_notional
 
 
 def add_arguments(sub):
@@ -270,6 +307,11 @@ def add_arguments(sub):
                    help="buckets: half-spread by liquidity plus square-root impact (default); none: no slippage")
     r.add_argument("--min-trade-weight", type=float, default=0.0005,
                    help="Smaller changes are skipped, closes always trade (default: 0.0005)")
+    r.add_argument("--exchange-info", metavar="JSON",
+                   help="Binance USD-M exchangeInfo (GET https://fapi.binance.com/fapi/v1/exchangeInfo, saved to a "
+                        "file): rounds quantities to each contract's step and applies its minimum notional")
+    r.add_argument("--min-notional", type=float, default=0.0,
+                   help="Minimum order notional in USDT for contracts not in --exchange-info (default: 0, off)")
     r.add_argument("--offline", action="store_true", help="Use cached archive files only")
     r.add_argument("--json", action="store_true", help="Print the result as JSON")
     r.set_defaults(run=run_replay)
@@ -283,7 +325,9 @@ def run_replay(args):
     costs = CostModel(taker_bps=args.taker_bps)
     if args.slippage == "none":
         costs = CostModel(taker_bps=args.taker_bps, buckets=((0.0, 0.0),), impact_coef=0.0)
-    ledger = Ledger(equity0=args.equity, costs=costs, min_trade_weight=args.min_trade_weight)
+    steps, min_notional = load_exchange_info(args.exchange_info) if args.exchange_info else ({}, {})
+    ledger = Ledger(equity0=args.equity, costs=costs, min_trade_weight=args.min_trade_weight, steps=steps,
+                    min_notional=min_notional, default_min_notional=args.min_notional)
     market = ArchiveMarket(offline=args.offline, log=log)
     end = None
     if args.end:
