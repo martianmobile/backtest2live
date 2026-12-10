@@ -1,3 +1,10 @@
+## [0.14.1](https://github.com/martianmobile/backtest2live/compare/v0.14.0...v0.14.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **targets:** require trading-engine-interface>=0.57.1 ([#51](https://github.com/martianmobile/backtest2live/issues/51)) ([d685e16](https://github.com/martianmobile/backtest2live/commit/d685e16a4be7458967f003d558f7c64bd090f0bd)), closes [#47](https://github.com/martianmobile/backtest2live/issues/47)
+
 # [0.14.0](https://github.com/martianmobile/backtest2live/compare/v0.13.0...v0.14.0) (2026-12-10)
 
 
