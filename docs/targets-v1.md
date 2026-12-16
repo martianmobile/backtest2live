@@ -149,7 +149,7 @@ Defaults of the contract. Your book's limits are agreed with you and are these u
 | Body size | 1 MiB | 413 |
 | Requests per key | 30 a minute, 4 at once | 429 with `Retry-After` |
 
-The 30-a-minute rate limit per key is to be confirmed until the sidecar change that serves these routes is merged. The size and rate limits only stop runaway senders: a daily rebalance with revisions is far below them. The gross limit is not checked in `qty` mode.
+The size and rate limits only stop runaway senders: a daily rebalance with revisions is far below them. The gross limit is not checked in `qty` mode.
 
 ## Replies
 
@@ -194,7 +194,7 @@ At most 100 errors or warnings are listed; a 101st entry then gives the total. `
 
 Resending after a 5xx is always safe: either nothing was stored, or the resend gets the stored reply.
 
-The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`. That body shape, the two 403 texts, the 502, 503 and 504 rows, and the `/api/targets` base path are to be confirmed until the sidecar change that serves these routes is merged.
+The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`.
 
 `TargetsClient` already retries 429 and 5xx and never 4xx.
 
