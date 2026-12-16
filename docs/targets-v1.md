@@ -13,7 +13,7 @@ Your strategy runs on your own server. You send the book you want to hold, and w
 | `GET {base}/v1/strategies/{strategy_id}/state` | **No, not yet.** |
 | `GET {base}/v1/strategies/{strategy_id}/record` | **No, not yet.** |
 
-**`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()` and `bt2live targets state` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
+**`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()` `bt2live targets state` and `bt2live targets record` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
 
 `{base}` is the URL we give you, ending in `/api/targets`. You also get one key per book.
 
@@ -48,7 +48,7 @@ bt2live targets send today.json                # exit 0 accepted, 1 rejected
 bt2live targets send today.json                # resend: the same reply
 ```
 
-`bt2live targets send` checks the message before sending, so it will not send the deliberate error. Send that one with `curl`, or with `TargetsClient(..., check=False)`. The reply's `body_sha256` is the SHA-256 of the exact bytes we stored; compare it with your own hash of what you sent.
+`bt2live targets send` checks the message before sending, so it will not send the deliberate error. Send that one with `bt2live targets send --no-check`, with `curl`, or with `TargetsClient(..., check=False)`. The reply's `body_sha256` is the SHA-256 of the exact bytes we stored; compare it with your own hash of what you sent.
 
 ## Request
 
@@ -97,7 +97,7 @@ A full snapshot of the book you want, not a list of changes.
 | `positions[].symbol` | yes | The Binance contract name exactly as listed, for example `ETHUSDT`, `1000SHIBUSDT` |
 | `positions[].target` | yes | Signed position after netting; negative is short. `weight`: notional / book equity, leverage included, so `0.040` is a long worth 4% of equity. `qty`: base units. Send it as a string to keep it exact |
 | `positions[].stops` | no | Reduce-only stop-market orders for that symbol, one per lot |
-| `stops[].stop_id` | yes | Your name for the lot. Keep it the same while the lot is open; unique within a message |
+| `stops[].stop_id` | yes | Your name for the lot, same character rules as `strategy_id`. Keep it the same while the lot is open; unique within a message |
 | `stops[].side` | yes | The side the stop trades: `buy` reduces a short, `sell` reduces a long |
 | `stops[].trigger_price` | yes | Above 0 |
 | `stops[].trigger` | no | `mark` (the only value) |
@@ -117,7 +117,7 @@ Any field not listed here is refused.
 | `pause` | Keep accepting and storing target messages without trading them. Positions and stops stay live |
 | `resume` | Trade your latest accepted target message |
 
-`command_id` makes a command idempotent: keep it across retries. To close one symbol or move a stop, send a new revision of the target message.
+`command_id` makes a command idempotent: keep it across retries. It follows the same character rules as `strategy_id`; a UUID fits. To close one symbol or move a stop, send a new revision of the target message.
 
 ## Rules
 
@@ -149,7 +149,7 @@ Defaults of the contract. Your book's limits are agreed with you and are these u
 | Body size | 1 MiB | 413 |
 | Requests per key | 30 a minute, 4 at once | 429 with `Retry-After` |
 
-The size and rate limits only stop runaway senders: a daily rebalance with revisions is far below them. The gross limit is not checked in `qty` mode.
+The 30-a-minute rate limit per key is to be confirmed until the sidecar change that serves these routes is merged. The size and rate limits only stop runaway senders: a daily rebalance with revisions is far below them. The gross limit is not checked in `qty` mode.
 
 ## Replies
 
@@ -190,7 +190,7 @@ At most 100 errors or warnings are listed; a 101st entry then gives the total. `
 | 429 | Too many requests | Yes, after `Retry-After` |
 | 5xx | Temporarily unavailable; nothing was stored, or a resend gets the stored reply | Yes, with backoff |
 
-The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`.
+The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`. That body shape, and the `/api/targets` base path, are to be confirmed until the sidecar change that serves these routes is merged.
 
 `TargetsClient` already retries 429 and 5xx and never 4xx.
 
