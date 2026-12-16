@@ -70,7 +70,7 @@ jobs:
       - run: pip install -e '.[test,targets]'
       - name: The contract is installed, so the targets tests are not skipped
         run: python -c "import trading_engine_interface.targets"
-      - run: pytest -q tests/test_targets.py tests/test_targets_ledger.py tests/test_targets_client.py
+      - run: pytest -q tests/test_targets.py tests/test_targets_ledger.py tests/test_targets_client.py tests/test_targets_doc.py
       - run: bt2live targets validate examples/targets_message.json
 
   package:
