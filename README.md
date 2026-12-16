@@ -443,6 +443,8 @@ The ledger is `backtest2live.targets.ledger`: standard library only, no clock an
 
 ### Sending to paper
 
+**The current contract, replies, limits, error codes and connection test are in [docs/targets-v1.md](docs/targets-v1.md).** Today the paper API serves `targets` and `commands`; `state` and `record` are not served yet.
+
 The paper API is plain HTTPS REST; `TargetsClient` wraps it with the local checks, auth, retries and idempotent resends, and the CLI sits on top:
 
 ```python
@@ -450,14 +452,14 @@ from backtest2live.targets import TargetsClient
 
 client = TargetsClient(base_url, key=os.environ["MM_TARGETS_KEY"], strategy_id="my-strategy")
 reply = client.send(message)    # checks locally, POSTs, retries on network errors and 5xx
-state = client.state()          # positions, live stops, stops fired since your last message
+state = client.state()          # not served yet: positions, live stops, stops fired since your last message
 client.command("flatten")       # or pause / resume
 ```
 
 ```bash
 export MM_TARGETS_URL=... MM_TARGETS_STRATEGY=my-strategy MM_TARGETS_KEY=...
 bt2live targets send today.json     # exit 0 accepted, 1 rejected
-bt2live targets state
+bt2live targets state               # not served yet
 bt2live targets command flatten
 ```
 
