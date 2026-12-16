@@ -13,7 +13,7 @@ Your strategy runs on your own server. You send the book you want to hold, and w
 | `GET {base}/v1/strategies/{strategy_id}/state` | **No, not yet.** |
 | `GET {base}/v1/strategies/{strategy_id}/record` | **No, not yet.** |
 
-**`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()` `bt2live targets state` and `bt2live targets record` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
+**`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()`, `bt2live targets state` and `bt2live targets record` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
 
 `{base}` is the URL we give you, ending in `/api/targets`. You also get one key per book.
 
@@ -194,7 +194,7 @@ At most 100 errors or warnings are listed; a 101st entry then gives the total. `
 
 Resending after a 5xx is always safe: either nothing was stored, or the resend gets the stored reply.
 
-The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`. That body shape, and the `/api/targets` base path, are to be confirmed until the sidecar change that serves these routes is merged.
+The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`. That body shape, the two 403 texts, the 502, 503 and 504 rows, and the `/api/targets` base path are to be confirmed until the sidecar change that serves these routes is merged.
 
 `TargetsClient` already retries 429 and 5xx and never 4xx.
 
