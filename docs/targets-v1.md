@@ -185,10 +185,14 @@ At most 100 errors or warnings are listed; a 101st entry then gives the total. `
 | 409 | `rejected`, and every error is `REVISION_CONFLICT` or `REVISION_NOT_INCREASING` | No: fix the revision |
 | 422 | `rejected` for anything else. Nothing changed | No: fix the message |
 | 401 | No key, or a key we do not know | No |
-| 403 | The key is for another book, or this route | No |
+| 403 | `this key is for another strategy` (another book, whether or not it exists), or `this endpoint requires a targets key` | No |
 | 413 | Body over the size limit | No |
 | 429 | Too many requests | Yes, after `Retry-After` |
-| 5xx | Temporarily unavailable; nothing was stored, or a resend gets the stored reply | Yes, with backoff |
+| 502 | The book service could not be reached | Yes, resend the same message |
+| 503 | Temporarily unavailable | Yes, after `Retry-After` if given |
+| 504 | No answer within 30 seconds | Yes, resend the same message |
+
+Resending after a 5xx is always safe: either nothing was stored, or the resend gets the stored reply.
 
 The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetReply`. That body shape, and the `/api/targets` base path, are to be confirmed until the sidecar change that serves these routes is merged.
 
