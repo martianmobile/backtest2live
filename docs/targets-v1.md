@@ -15,7 +15,7 @@ Your strategy runs on your own server. You send the book you want to hold, and w
 
 **`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()`, `bt2live targets state` and `bt2live targets record` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
 
-`{base}` is the URL we give you, ending in `/api/targets`. You also get one key per book.
+`{base}` is the URL we give you, ending in `/api/runner`. You also get one key per book.
 
 ## Two books: test first
 
