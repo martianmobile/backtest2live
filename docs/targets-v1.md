@@ -1,6 +1,6 @@
 # Sending target positions: `targets/v1`
 
-> **Current as of 2026-12-16**, for `trading-engine-interface` 0.57.1 and `backtest2live` 0.14.1. This page replaces any earlier "v1 draft" document. Where they differ, this page is right.
+> **Current as of 2026-12-21**, for `trading-engine-interface` 0.57.1 and `backtest2live` 0.14.1. This page replaces any earlier "v1 draft" document. Where they differ, this page is right.
 
 Your strategy runs on your own server. You send the book you want to hold, and we keep a paper book on Binance USDⓈ-M perpetuals from your messages. Your code and signals stay with you.
 
@@ -10,10 +10,19 @@ Your strategy runs on your own server. You send the book you want to hold, and w
 |---|---|
 | `POST {base}/v1/strategies/{strategy_id}/targets` | **Yes.** Checks, stores and answers a target message |
 | `POST {base}/v1/strategies/{strategy_id}/commands` | **Yes.** `flatten`, `pause`, `resume` |
-| `GET {base}/v1/strategies/{strategy_id}/state` | **No, not yet.** |
-| `GET {base}/v1/strategies/{strategy_id}/record` | **No, not yet.** |
+| `GET {base}/v1/strategies/{strategy_id}/state` | **Yes.** Positions, live stops, and the fills, stop events and warnings since your last target message |
+| `GET {base}/v1/strategies/{strategy_id}/record` | **Yes.** Every message, fill, stop event, funding payment and warning, and daily equity |
 
-**`state` and `record` are not served yet.** `TargetsClient.state()`, `TargetsClient.record()`, `bt2live targets state` and `bt2live targets record` fail until they are. Pricing (fills, stops, funding, equity) is not on yet either, so we cannot tell you when a stop has fired: keep your own ledger running. Every message is stored with its receipt time, and pricing it later gives the same result as pricing it on arrival.
+## Pricing
+
+We price every book a minute after each quarter hour, so `state` and `record` are at most about 16 minutes behind. A pass replays your book from its first message with the `backtest2live` ledger at the version above: running `bt2live targets replay` on the same messages gives the same numbers. A fill depends only on our receipt time and public prices, so when a pass runs changes how fresh the result is, never what it is.
+
+- **Final and provisional.** Days the Binance public archive (data.binance.vision) has published are priced from it and marked `"final": true` in `record.daily`. The archive publishes a day several hours after it ends, so the last day or two are priced from the public API and marked provisional until a later pass prices them from the archive. `final_through` is the last day of an unbroken final run.
+- **Fill bar.** A message trades at the open of the first 1-minute bar after we receive it. A pass prices it once that bar has closed, so it shows in `state` on the next pass after it.
+- **A failed pass** leaves the last good result in place; `last_failure` says when and why.
+- **Test books** carry `"test": true` in `state` and `record`, and never appear in a record we send or in a comparison between books.
+
+Both bodies are JSON objects without a top-level `status` key. Times are UTC, ISO 8601.
 
 `{base}` is the URL we give you, ending in `/api/runner`. You also get one key per book.
 
@@ -216,16 +225,16 @@ The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetRepl
 
 ### Warning codes (the message is accepted)
 
-| Code | Cause | Returned today |
+| Code | Cause | Where it appears |
 |---|---|---|
-| `STOP_INACTIVE_WRONG_SIDE` | The stop cannot reduce the target (a buy stop on a long, or any stop on a target of 0); it stays inactive | Yes |
-| `SYMBOL_UNKNOWN` | Not a listed contract | With pricing |
-| `SYMBOL_NOT_TRADING` | Halted, delisted or not trading | With pricing |
-| `SYMBOL_EXCLUDED` | Excluded from your book by agreement | With pricing |
-| `BELOW_MIN_TRADE` | The change is below the minimum trade | With pricing |
-| `STOP_ALREADY_FIRED` | The `stop_id` already fired and is spent | With pricing |
+| `STOP_INACTIVE_WRONG_SIDE` | The stop cannot reduce the target (a buy stop on a long, or any stop on a target of 0); it stays inactive | The reply, and `issues` in `state` and `record` |
+| `SYMBOL_UNKNOWN` | Not a listed contract | Not returned yet: an unlisted symbol has no price, so it shows as `SYMBOL_NOT_TRADING` or `NO_DATA` |
+| `SYMBOL_NOT_TRADING` | Halted, delisted or not trading | `issues` in `state` and `record` |
+| `SYMBOL_EXCLUDED` | Excluded from your book by agreement | Not returned yet: no book has exclusions |
+| `BELOW_MIN_TRADE` | The change is below the minimum trade | `issues` in `state` and `record` |
+| `STOP_ALREADY_FIRED` | The `stop_id` already fired and is spent | `issues` in `state` and `record` |
 
-The "with pricing" warnings need venue data or the book's positions, so the service cannot return them before pricing is on.
+Warnings that need prices or the book's positions come from pricing, not from the reply: read them in `issues`. Pricing can also report `NO_DATA` (no market data for a held symbol; it is kept), `NO_DATA_SETTLED` (no archive data on a day, so the position was closed at the last mark, as for a delisting) and `STOP_THROUGH_TRIGGER` (a stop already through its trigger when placed is not placed).
 
 ## Not writing Python?
 
@@ -237,5 +246,5 @@ Call the REST API directly. `bt2live targets schema` prints the JSON Schemas of 
 - A command needs `strategy_id` in its body.
 - Error codes `DUPLICATE_STOP_ID` and `TOO_MANY_STOPS` were added; the minimum-trade warning is `BELOW_MIN_TRADE`.
 - Stops may give `qty` instead of `size`.
-- `state` and `record` are not served yet.
+- `state` and `record` are served, from pricing every 15 minutes.
 - An IP allow-list is not offered yet.
