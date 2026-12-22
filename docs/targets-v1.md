@@ -1,6 +1,6 @@
 # Sending target positions: `targets/v1`
 
-> **Current as of 2026-12-21**, for `trading-engine-interface` 0.57.1 and `backtest2live` 0.14.1. This page replaces any earlier "v1 draft" document. Where they differ, this page is right.
+> **Current as of 2026-12-21**, for `trading-engine-interface` 0.57.1 and `backtest2live` 0.15.0. This page replaces any earlier "v1 draft" document. Where they differ, this page is right.
 
 Your strategy runs on your own server. You send the book you want to hold, and we keep a paper book on Binance USDⓈ-M perpetuals from your messages. Your code and signals stay with you.
 
@@ -133,7 +133,7 @@ Any field not listed here is refused.
 1. **Full snapshot.** A symbol held before and missing from the new message is closed.
 2. **No message, no change.** Positions and stops stay as they are.
 3. **A refused message changes nothing.** You get every error with its path.
-4. **Revisions.** For one `as_of`, each new message needs a higher `revision`. Once a message for a later `as_of` is accepted, an earlier `as_of` cannot be revised. A revision is a full snapshot like any other message: every `weight` target is converted again with the book's equity and the price at its fill bar. So a symbol whose `target` did not change still trades if its weight has drifted by the minimum trade or more, or if a stop has reduced it, even when you changed only the stops.
+4. **Revisions.** For one `as_of`, each new message needs a higher `revision`. Once a message for a later `as_of` is accepted, an earlier `as_of` cannot be revised. A message for a new `as_of` re-sizes every symbol with the book's equity and the price at its fill bar. A revision trades only the symbols whose `target` changed, plus any that had no price before; one that changes only stops trades nothing. Price drift or a fired stop does not re-size an unchanged target. After a `flatten`, your next message sizes every symbol again.
 5. **Resending is safe.** The same `strategy_id`, `as_of` and `revision` with the same body (ignoring `sent_at`) is one message: you get the first reply again, even after a newer revision. The same `strategy_id`, `as_of` and `revision` with a different body is refused (409). Commands work the same way by `command_id`.
 6. **Our clock prices the message.** Receipt time is taken when the whole body has arrived. The message trades at the open of the first 1-minute bar that starts after it (received 00:12:30, trades at 00:13:00; received 00:10:00, trades at 00:11:00). `sent_at` never changes a number.
 7. **While paused,** target messages are stored with `executes_at: null`.
