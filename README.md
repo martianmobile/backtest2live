@@ -416,7 +416,7 @@ bt2live targets validate examples/targets_message.json
 bt2live targets validate today.json --previous yesterday.json --max-gross 5 --json
 ```
 
-Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols a revision would trade (a revision that changes only stops trades nothing). Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops; the receiver returns those as warnings. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
+Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols' targets a revision changes (on paper an unchanged `weight` target can still trade: see rule 4 in [docs/targets-v1.md](docs/targets-v1.md#rules)). Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops. On paper, pricing reports symbol status, minimum trades and fired stops as `issues` in `record` and `since_last_message.issues` in `state`, not in the reply. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
 
 ## `targets replay`: price your message history with the paper ledger
 
@@ -443,7 +443,7 @@ The ledger is `backtest2live.targets.ledger`: standard library only, no clock an
 
 ### Sending to paper
 
-**The current contract, replies, limits, error codes and connection test are in [docs/targets-v1.md](docs/targets-v1.md).** Today the paper API serves `targets` and `commands`; `state` and `record` are not served yet.
+**The current contract, replies, limits, error codes and connection test are in [docs/targets-v1.md](docs/targets-v1.md).** The paper API serves `targets`, `commands`, `state` and `record`; books are priced every 15 minutes.
 
 The paper API is plain HTTPS REST; `TargetsClient` wraps it with the local checks, auth, retries and idempotent resends, and the CLI sits on top:
 
@@ -452,14 +452,14 @@ from backtest2live.targets import TargetsClient
 
 client = TargetsClient(base_url, key=os.environ["MM_TARGETS_KEY"], strategy_id="my-strategy")
 reply = client.send(message)    # checks locally, POSTs, retries on network errors and 5xx
-state = client.state()          # not served yet: positions, live stops, stops fired since your last message
+state = client.state()          # positions, live stops, fills and stops fired since your last message
 client.command("flatten")       # or pause / resume
 ```
 
 ```bash
 export MM_TARGETS_URL=... MM_TARGETS_STRATEGY=my-strategy MM_TARGETS_KEY=...
 bt2live targets send today.json     # exit 0 accepted, 1 rejected
-bt2live targets state               # not served yet
+bt2live targets state
 bt2live targets command flatten
 ```
 
