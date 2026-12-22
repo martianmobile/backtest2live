@@ -1,3 +1,10 @@
+# [0.15.0](https://github.com/martianmobile/backtest2live/compare/v0.14.1...v0.15.0) (2026-12-22)
+
+
+### Features
+
+* **targets:** a revision trades only the symbols whose target changed ([#56](https://github.com/martianmobile/backtest2live/issues/56)) ([f2a728c](https://github.com/martianmobile/backtest2live/commit/f2a728c4bf05b1a78fcb009863af1d4606773b17)), closes [#55](https://github.com/martianmobile/backtest2live/issues/55)
+
 ## [0.14.1](https://github.com/martianmobile/backtest2live/compare/v0.14.0...v0.14.1) (2026-12-10)
 
 
