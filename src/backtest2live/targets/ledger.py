@@ -21,16 +21,16 @@ from it is closed. `weight` targets convert to quantity with the book's equity
 and the fill price. A message for a new `as_of` re-sizes every symbol. A revision
 of the same `as_of` trades only the symbols whose target changed from the message
 applied before it: price drift or a fired stop does not re-size an unchanged
-target. A symbol that had no price is tried again by the next revision, and after
-a flatten the next message sizes every symbol. A change smaller than `min_trade_weight` of equity is
-skipped, except a close. Optional venue rules (off by default): quantities
+target. A target that could not trade because its symbol had no price is tried again
+by the next revision, and after a flatten the next message sizes every symbol. A
+change smaller than `min_trade_weight` of equity is skipped, except a close. Optional venue rules (off by default): quantities
 round toward zero to a step, and an order below the venue minimum notional is
 skipped unless it reduces, in which case a remainder below the minimum is
-closed. A skipped change is not lost: targets are absolute, so the next
-message trades the accumulated difference.
+closed. A skipped change is not lost: targets are absolute, so the next message
+that changes the target or starts a new `as_of` trades the accumulated difference.
 
-Each message replaces a symbol's stop set; a stop with the same id and fields
-keeps its quantity. Stops are reduce-only, trigger on
+Each message replaces every symbol's stop set, so a stop missing from it is
+cancelled; a stop with the same id and fields keeps its quantity. Stops are reduce-only, trigger on
 the 1-minute mark-price high or low, fill at the worse of the trigger and the
 bar's trade-price open, and are spent once triggered: the same stop_id is not
 re-armed. A stop already through its trigger at placement is not placed
@@ -42,6 +42,7 @@ exactly this file.
 
 import math
 from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 LEDGER_VERSION = "ledger-v2"  # v2: a revision trades only the symbols whose target changed
@@ -151,6 +152,17 @@ def normalize(message):
     return message
 
 
+def _day(as_of):
+    """The date `as_of` names, however it is written: the contract also takes a midnight datetime or a Unix time."""
+    try:
+        seconds = float(as_of)
+    except (TypeError, ValueError):
+        return str(as_of)[:10]
+    if abs(seconds) > 2e10:  # milliseconds, by the contract parser's own threshold
+        seconds /= 1000
+    return str((datetime(1970, 1, 1) + timedelta(seconds=seconds)).date())
+
+
 def message_key(message):
     return f"{message.get('as_of')}/r{message.get('revision')}"
 
@@ -254,7 +266,7 @@ class Ledger:
         self.mark(marks if marks is not None else prices)
         equity = self.cash + sum(q * prices.get(s, self.last_mark.get(s, 0.0)) for s, q in self.qty.items())
         start = len(self.issues)
-        day = [msg.get("as_of"), unit]
+        day = [_day(msg.get("as_of")), unit]
         before = self.applied.get("targets", {}) if self.applied.get("day") == day else {}
         targets = {}
 
@@ -264,6 +276,9 @@ class Ledger:
         for sym in self.qty:
             if sym not in wanted and self.qty[sym] != 0:
                 wanted[sym] = {"symbol": sym, "target": 0, "stops": []}
+
+        for sym in set(self.stops) - set(wanted):
+            del self.stops[sym]  # flat and no longer named: its stops go with it
 
         for sym, pos in wanted.items():
             px = prices.get(sym)
@@ -292,7 +307,7 @@ class Ledger:
                         self.issue(ts_ms, "BELOW_MIN_TRADE", sym,
                                    f"change of {change:.6f} of equity is below {self.min_trade_weight}", key)
                 elif not reducing and min_notional > 0 and abs(dq) * px < min_notional:
-                    # the venue would refuse it; the target stays, so later messages accumulate the change
+                    # the venue would refuse it; a later change of the target, or a new day, trades the difference
                     self.issue(ts_ms, "BELOW_MIN_NOTIONAL", sym,
                                f"order of {abs(dq) * px:.2f} is below the minimum notional {min_notional:g}", key)
                 else:

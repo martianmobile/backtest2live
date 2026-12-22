@@ -184,6 +184,25 @@ def test_a_missing_price_does_not_make_the_next_revision_resize_a_held_symbol():
     assert len(led.fills) == 1
 
 
+@pytest.mark.parametrize("same_day", ["2026-11-01T00:00:00Z", 1793491200, "1793491200", 1793491200000])
+def test_the_same_day_written_another_way_is_still_a_revision(same_day):
+    contract = pytest.importorskip("trading_engine_interface.targets")
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    again = msg(as_of=same_day, revision=2, ETHUSDT="0.5")
+    assert str(contract.check_message(json.dumps(again)).message.as_of) == "2026-11-01"
+    led.apply_targets(again, T0 + 60_000, {"ETHUSDT": 2400.0})
+    assert len(led.fills) == 1
+
+
+def test_dropping_a_flat_symbol_cancels_its_stops():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT=("0", [stop("a", "sell", 1900, 0.5)]), BTCUSDT="0.1"), T0,
+                      {"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0})
+    led.apply_targets(msg(revision=2, BTCUSDT="0.1"), T0 + 60_000, {"BTCUSDT": 40_000.0})
+    assert led.live_stops() == {}
+
+
 def test_after_a_flatten_the_next_revision_sizes_every_symbol():
     led = Ledger(costs=FREE)
     led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
@@ -354,6 +373,20 @@ def test_flatten_pause_resume(tmp_path):
     assert [f.reason for f in led.fills] == ["flatten" if i == 1 else "target" for i in range(3)]
     assert led.fills[-1].ts_ms == rp.parse_time("2026-11-01T04:01:00Z")
     assert led.positions()["ETHUSDT"] == pytest.approx(15.0)
+
+
+def test_resume_on_a_later_day_trades_a_symbol_first_named_while_paused(tmp_path):
+    rows = [
+        msg(sent_at="2026-11-01T00:10:00Z", ETHUSDT="0.5"),
+        {"command": "pause", "command_id": "p", "strategy_id": "s1", "sent_at": "2026-11-01T02:00:00Z"},
+        msg(revision=2, sent_at="2026-11-01T03:00:00Z", ETHUSDT="0.5", BTCUSDT="0.1"),
+        {"command": "resume", "command_id": "r", "strategy_id": "s1", "sent_at": "2026-11-02T04:00:00Z"},
+    ]
+    events, _ = rp.load_events(write_jsonl(tmp_path, rows), log=lambda s: None)
+    led = Ledger(costs=FREE)
+    rp.replay(events, FakeMarket({"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0}), led, end_day=date(2026, 11, 2),
+              log=lambda s: None)
+    assert [f.symbol for f in led.fills] == ["ETHUSDT", "BTCUSDT"] and led.issues == []
 
 
 # --- comparison and command line ------------------------------------------------
