@@ -18,15 +18,19 @@ in, for each event, the time and the prices:
 
 Rules (the contract's): a message is a full snapshot, so a held symbol missing
 from it is closed. `weight` targets convert to quantity with the book's equity
-and the fill price. A change smaller than `min_trade_weight` of equity is
-skipped, except a close. Optional venue rules (off by default): quantities
+and the fill price. A message for a new `as_of` re-sizes every symbol. A revision
+of the same `as_of` trades only the symbols whose target changed from the message
+applied before it: price drift or a fired stop does not re-size an unchanged
+target. A target that could not trade because its symbol had no price is tried again
+by the next revision, and after a flatten the next message sizes every symbol. A
+change smaller than `min_trade_weight` of equity is skipped, except a close. Optional venue rules (off by default): quantities
 round toward zero to a step, and an order below the venue minimum notional is
 skipped unless it reduces, in which case a remainder below the minimum is
-closed. A skipped change is not lost: targets are absolute, so the next
-message trades the accumulated difference.
+closed. A skipped change is not lost: targets are absolute, so the next message
+that changes the target or starts a new `as_of` trades the accumulated difference.
 
-Each message replaces a symbol's stop set; a stop with the same id and fields
-keeps its quantity. Stops are reduce-only, trigger on
+Each message replaces every symbol's stop set, so a stop missing from it is
+cancelled; a stop with the same id and fields keeps its quantity. Stops are reduce-only, trigger on
 the 1-minute mark-price high or low, fill at the worse of the trigger and the
 bar's trade-price open, and are spent once triggered: the same stop_id is not
 re-armed. A stop already through its trigger at placement is not placed
@@ -38,8 +42,10 @@ exactly this file.
 
 import math
 from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime, timedelta
+from decimal import Decimal
 
-LEDGER_VERSION = "ledger-v1"
+LEDGER_VERSION = "ledger-v2"  # v2: a revision trades only the symbols whose target changed
 DRIFT = 1e-5  # changes below this share of equity are re-sizing noise and raise no issue
 MINUTE_MS = 60_000
 
@@ -146,6 +152,17 @@ def normalize(message):
     return message
 
 
+def _day(as_of):
+    """The date `as_of` names, however it is written: the contract also takes a midnight datetime or a Unix time."""
+    try:
+        seconds = float(as_of)
+    except (TypeError, ValueError):
+        return str(as_of)[:10]
+    if abs(seconds) > 2e10:  # milliseconds, by the contract parser's own threshold
+        seconds /= 1000
+    return str((datetime(1970, 1, 1) + timedelta(seconds=seconds)).date())
+
+
 def message_key(message):
     return f"{message.get('as_of')}/r{message.get('revision')}"
 
@@ -171,6 +188,7 @@ class Ledger:
         self.quote_volume = {}
         self.stops = {}  # symbol -> {stop_id: Stop}
         self.spent = {}  # symbol -> set of stop ids that have triggered
+        self.applied = {}  # last message applied: {"day": [as_of, unit], "targets": {symbol: target}}
         self.fills = []
         self.stop_events = []
         self.funding = []
@@ -248,6 +266,9 @@ class Ledger:
         self.mark(marks if marks is not None else prices)
         equity = self.cash + sum(q * prices.get(s, self.last_mark.get(s, 0.0)) for s, q in self.qty.items())
         start = len(self.issues)
+        day = [_day(msg.get("as_of")), unit]
+        before = self.applied.get("targets", {}) if self.applied.get("day") == day else {}
+        targets = {}
 
         wanted = {}
         for i, pos in enumerate(msg.get("positions", [])):
@@ -256,12 +277,21 @@ class Ledger:
             if sym not in wanted and self.qty[sym] != 0:
                 wanted[sym] = {"symbol": sym, "target": 0, "stops": []}
 
+        for sym in set(self.stops) - set(wanted):
+            del self.stops[sym]  # flat and no longer named: its stops go with it
+
         for sym, pos in wanted.items():
             px = prices.get(sym)
             if px is None:
                 self.issue(ts_ms, "SYMBOL_NOT_TRADING", sym, "no price at the fill bar; position and stops kept", key)
+                if sym in before:
+                    targets[sym] = before[sym]  # still the target the position was sized to
                 continue
             target = _num(pos["target"], f"{sym} target")
+            targets[sym] = str(pos["target"])
+            if sym in before and Decimal(before[sym]) == Decimal(targets[sym]):
+                self._replace_stops(ts_ms, sym, pos.get("stops") or [], unit, equity, px, key)
+                continue  # a revision with the same target: the position stays as it is
             target_qty = target * equity / px if unit == "weight" else target
             target_qty = self._round(sym, target_qty)
             current = self.qty.get(sym, 0.0)
@@ -277,12 +307,13 @@ class Ledger:
                         self.issue(ts_ms, "BELOW_MIN_TRADE", sym,
                                    f"change of {change:.6f} of equity is below {self.min_trade_weight}", key)
                 elif not reducing and min_notional > 0 and abs(dq) * px < min_notional:
-                    # the venue would refuse it; the target stays, so later messages accumulate the change
+                    # the venue would refuse it; a later change of the target, or a new day, trades the difference
                     self.issue(ts_ms, "BELOW_MIN_NOTIONAL", sym,
                                f"order of {abs(dq) * px:.2f} is below the minimum notional {min_notional:g}", key)
                 else:
                     self._trade(ts_ms, sym, dq, px, "target", key)
             self._replace_stops(ts_ms, sym, pos.get("stops") or [], unit, equity, px, key)
+        self.applied = {"day": day, "targets": targets}
         return self.issues[start:]
 
     def _replace_stops(self, ts_ms, sym, specs, unit, equity, px, key):
@@ -373,6 +404,7 @@ class Ledger:
                 continue
             out.append(self._trade(ts_ms, sym, -self.qty[sym], float(px), "flatten"))
         self.stops = {}
+        self.applied = {}
         return out
 
     # --- resume ------------------------------------------------------------
@@ -400,6 +432,7 @@ class Ledger:
             "stops": {s: [[st.stop_id, st.side, st.trigger_price, st.qty, list(st.spec)] for st in v.values()]
                       for s, v in self.stops.items()},
             "spent": {s: sorted(v) for s, v in self.spent.items()},
+            "applied": dict(self.applied),
             "fees": self.fees,
             "slippage": self.slippage,
             "funding_total": self.funding_total,
@@ -423,6 +456,7 @@ class Ledger:
         led.quote_volume = dict(data["quote_volume"])
         led.stops = {s: {r[0]: Stop(r[0], r[1], r[2], r[3], tuple(r[4])) for r in v} for s, v in data["stops"].items()}
         led.spent = {s: set(v) for s, v in data["spent"].items()}
+        led.applied = dict(data["applied"])
         led.fees, led.slippage, led.funding_total = data["fees"], data["slippage"], data["funding_total"]
         for name, kind in cls._RECORDS:
             setattr(led, name, [kind(*r) for r in data[name]])

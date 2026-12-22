@@ -128,6 +128,107 @@ def test_unchanged_stop_keeps_its_quantity_and_changed_stop_is_resized():
     assert led.live_stops() == {}
 
 
+def test_revision_trades_only_the_symbols_whose_target_changed():
+    led = Ledger()
+    led.apply_targets(msg(ETHUSDT="0.5", BTCUSDT="-0.3"), T0, {"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0})
+    held, n = led.positions()["ETHUSDT"], len(led.fills)
+    moved = {"ETHUSDT": 2400.0, "BTCUSDT": 44_000.0}
+    led.apply_targets(msg(revision=2, ETHUSDT="0.50", BTCUSDT="-0.2"), T0 + 60_000, moved)  # 0.50 is 0.5
+    assert [f.symbol for f in led.fills[n:]] == ["BTCUSDT"] and led.positions()["ETHUSDT"] == held
+    led.apply_targets(msg(revision=3, ETHUSDT=("0.5", [stop("a", "sell", 2300, 0.5)]), BTCUSDT="-0.2"),
+                      T0 + 120_000, moved)
+    assert len(led.fills) == n + 1 and list(led.live_stops()["ETHUSDT"]) == ["a"]  # stops only: nothing trades
+    led.apply_targets(msg(revision=4, BTCUSDT="-0.2"), T0 + 180_000, moved)
+    assert [f.symbol for f in led.fills[n + 1:]] == ["ETHUSDT"] and "ETHUSDT" not in led.positions()  # dropped: closed
+
+
+def test_a_new_day_resizes_every_symbol_even_with_the_same_target():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    led.apply_targets(msg(as_of="2026-11-02", ETHUSDT="0.5"), T0 + 86_400_000, {"ETHUSDT": 2400.0})
+    assert led.positions()["ETHUSDT"] == pytest.approx(0.5 * 110_000 / 2400)
+
+
+def test_a_unit_change_in_a_revision_resizes_every_symbol():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    led.apply_targets(msg(revision=2, unit="qty", ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    assert led.positions()["ETHUSDT"] == pytest.approx(0.5)
+
+
+def test_revision_does_not_buy_back_what_a_stop_closed():
+    led = Ledger(costs=FREE)
+    px = {"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0}
+    eth = ("0.5", [stop("a", "sell", 1900, 0.5)])
+    led.apply_targets(msg(ETHUSDT=eth, BTCUSDT="0.1"), T0, px)
+    led.on_bar("ETHUSDT", T0 + 60_000, 1950.0, mark_high=1960.0, mark_low=1890.0)
+    assert "ETHUSDT" not in led.positions()
+    led.apply_targets(msg(revision=2, ETHUSDT=eth, BTCUSDT="0.2"), T0 + 120_000, px)
+    assert set(led.positions()) == {"BTCUSDT"}
+    led.apply_targets(msg(as_of="2026-11-02", ETHUSDT="0.5", BTCUSDT="0.2"), T0 + 86_400_000, px)
+    assert "ETHUSDT" in led.positions()  # the next day's message states the book afresh
+
+
+def test_a_symbol_without_a_price_is_tried_again_by_the_next_revision():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5", XYZUSDT="0.1"), T0, {"ETHUSDT": 2000.0})
+    led.apply_targets(msg(revision=2, ETHUSDT="0.5", XYZUSDT="0.1"), T0 + 60_000, {"ETHUSDT": 2400.0, "XYZUSDT": 2.0})
+    assert [f.symbol for f in led.fills] == ["ETHUSDT", "XYZUSDT"]
+
+
+def test_a_missing_price_does_not_make_the_next_revision_resize_a_held_symbol():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    led.apply_targets(msg(revision=2, ETHUSDT="0.5"), T0 + 60_000, {})
+    led.apply_targets(msg(revision=3, ETHUSDT="0.5"), T0 + 120_000, {"ETHUSDT": 2400.0})
+    assert len(led.fills) == 1
+
+
+@pytest.mark.parametrize("same_day", ["2026-11-01T00:00:00Z", 1793491200, "1793491200", 1793491200000])
+def test_the_same_day_written_another_way_is_still_a_revision(same_day):
+    contract = pytest.importorskip("trading_engine_interface.targets")
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    again = msg(as_of=same_day, revision=2, ETHUSDT="0.5")
+    assert str(contract.check_message(json.dumps(again)).message.as_of) == "2026-11-01"
+    led.apply_targets(again, T0 + 60_000, {"ETHUSDT": 2400.0})
+    assert len(led.fills) == 1
+
+
+def test_dropping_a_flat_symbol_cancels_its_stops():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT=("0", [stop("a", "sell", 1900, 0.5)]), BTCUSDT="0.1"), T0,
+                      {"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0})
+    led.apply_targets(msg(revision=2, BTCUSDT="0.1"), T0 + 60_000, {"BTCUSDT": 40_000.0})
+    assert led.live_stops() == {}
+
+
+def test_after_a_flatten_the_next_revision_sizes_every_symbol():
+    led = Ledger(costs=FREE)
+    led.apply_targets(msg(ETHUSDT="0.5"), T0, {"ETHUSDT": 2000.0})
+    led.flatten(T0 + 60_000, {"ETHUSDT": 2000.0})
+    led.apply_targets(msg(revision=2, ETHUSDT="0.5"), T0 + 120_000, {"ETHUSDT": 2000.0})
+    assert led.positions()["ETHUSDT"] == pytest.approx(25.0)
+
+
+@pytest.mark.parametrize("new", [
+    msg(revision=2, ETHUSDT="0.5", BTCUSDT="-0.2", XYZUSDT="0.1"),
+    msg(revision=2, ETHUSDT="0.5"),
+    msg(revision=2, ETHUSDT=("0.5", [stop("a", "sell", 1500, 0.1)]), BTCUSDT="-0.3"),
+    msg(as_of="2026-11-02", ETHUSDT="0.5", BTCUSDT="-0.3"),
+])
+def test_ledger_trades_exactly_what_the_contract_says(new):
+    contract = pytest.importorskip("trading_engine_interface.targets")
+    old = msg(ETHUSDT="0.5", BTCUSDT="-0.3")
+    led = Ledger()
+    led.apply_targets(old, T0, {"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0})
+    n = len(led.fills)
+    led.apply_targets(new, T0 + 60_000, {"ETHUSDT": 2400.0, "BTCUSDT": 44_000.0, "XYZUSDT": 2.0})
+    want = contract.symbols_to_trade(contract.check_message(json.dumps(new)).message,
+                                     contract.check_message(json.dumps(old)).message)
+    assert sorted(f.symbol for f in led.fills[n:]) == want
+
+
 def test_funding_long_pays_positive_rate_short_receives():
     led = Ledger(costs=FREE)
     led.apply_targets(msg(ETHUSDT="0.5", BTCUSDT="-0.5"), T0, {"ETHUSDT": 2000.0, "BTCUSDT": 50_000.0})
@@ -272,6 +373,20 @@ def test_flatten_pause_resume(tmp_path):
     assert [f.reason for f in led.fills] == ["flatten" if i == 1 else "target" for i in range(3)]
     assert led.fills[-1].ts_ms == rp.parse_time("2026-11-01T04:01:00Z")
     assert led.positions()["ETHUSDT"] == pytest.approx(15.0)
+
+
+def test_resume_on_a_later_day_trades_a_symbol_first_named_while_paused(tmp_path):
+    rows = [
+        msg(sent_at="2026-11-01T00:10:00Z", ETHUSDT="0.5"),
+        {"command": "pause", "command_id": "p", "strategy_id": "s1", "sent_at": "2026-11-01T02:00:00Z"},
+        msg(revision=2, sent_at="2026-11-01T03:00:00Z", ETHUSDT="0.5", BTCUSDT="0.1"),
+        {"command": "resume", "command_id": "r", "strategy_id": "s1", "sent_at": "2026-11-02T04:00:00Z"},
+    ]
+    events, _ = rp.load_events(write_jsonl(tmp_path, rows), log=lambda s: None)
+    led = Ledger(costs=FREE)
+    rp.replay(events, FakeMarket({"ETHUSDT": 2000.0, "BTCUSDT": 40_000.0}), led, end_day=date(2026, 11, 2),
+              log=lambda s: None)
+    assert [f.symbol for f in led.fills] == ["ETHUSDT", "BTCUSDT"] and led.issues == []
 
 
 # --- comparison and command line ------------------------------------------------

@@ -159,6 +159,8 @@ def replay(events, market, ledger, end_day=None, log=print, today=None):
         for _, kind, body in todays:
             if kind == "targets":
                 needed |= _symbols(body)
+            elif body["command"] == "resume" and latest is not None:
+                needed |= _symbols(latest)  # sent while paused on an earlier day
         bars, missing = {}, []
         for sym in sorted(needed):
             try:
