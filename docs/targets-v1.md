@@ -15,9 +15,9 @@ Your strategy runs on your own server. You send the book you want to hold, and w
 
 ## Pricing
 
-We price every book a minute after each quarter hour, so `state` and `record` are at most about 16 minutes behind. A pass replays your book from its first message with the `backtest2live` ledger at the version above: running `bt2live targets replay` on the same messages gives the same numbers. A fill depends only on our receipt time and public prices, so when a pass runs changes how fresh the result is, never what it is.
+We price every book a minute after each quarter hour. `priced_through` in `state` and `record` is the time the last good pass priced up to (`null` before the first one). It is normally no more than about 16 minutes old; a slow or failed pass leaves it older. A pass replays your book from its first message with the `backtest2live` ledger at the version above, so you can check the final days yourself. Run `bt2live targets replay` on your accepted messages and commands, in the order we received them, with each `sent_at` replaced by the `received_at` of our reply, `--equity` set to `starting_equity` and `--end` set to `final_through`. Leave out messages whose `executes_at` is after that day. Funding for the current month comes from the Binance API, not the archive: if your machine cannot reach it, the replay says so and leaves that funding out. A fill depends only on our receipt time and public prices, so for a final day, when a pass runs changes how fresh the result is, never what it is.
 
-- **Final and provisional.** Days the Binance public archive (data.binance.vision) has published are priced from it and marked `"final": true` in `record.daily`. The archive publishes a day several hours after it ends, so the last day or two are priced from the public API and marked provisional until a later pass prices them from the archive. `final_through` is the last day of an unbroken final run.
+- **Final and provisional.** Days the Binance public archive (data.binance.vision) has published are priced from it and marked `"final": true` in `record.daily`. The archive publishes a day several hours after it ends, so the last day or two are priced from the public API and marked provisional until a later pass prices them from the archive. `final_through` is the last day of an unbroken final run. If funding data is missing, no day is marked final until a later pass has it; `notes` says which.
 - **Fill bar.** A message trades at the open of the first 1-minute bar after we receive it. A pass prices it once that bar has closed, so it shows in `state` on the next pass after it.
 - **A failed pass** leaves the last good result in place; `last_failure` says when and why.
 - **Test books** carry `"test": true` in `state` and `record`, and never appear in a record we send or in a comparison between books.
@@ -133,14 +133,14 @@ Any field not listed here is refused.
 1. **Full snapshot.** A symbol held before and missing from the new message is closed.
 2. **No message, no change.** Positions and stops stay as they are.
 3. **A refused message changes nothing.** You get every error with its path.
-4. **Revisions.** For one `as_of`, each new message needs a higher `revision`. Once a message for a later `as_of` is accepted, an earlier `as_of` cannot be revised. A revision trades only the symbols whose target changed; one that changes only stops trades nothing.
+4. **Revisions.** For one `as_of`, each new message needs a higher `revision`. Once a message for a later `as_of` is accepted, an earlier `as_of` cannot be revised. A revision is a full snapshot like any other message: every `weight` target is converted again with the book's equity and the price at its fill bar. So a symbol whose `target` did not change still trades if its weight has drifted by the minimum trade or more, or if a stop has reduced it, even when you changed only the stops.
 5. **Resending is safe.** The same `strategy_id`, `as_of` and `revision` with the same body (ignoring `sent_at`) is one message: you get the first reply again, even after a newer revision. The same `strategy_id`, `as_of` and `revision` with a different body is refused (409). Commands work the same way by `command_id`.
 6. **Our clock prices the message.** Receipt time is taken when the whole body has arrived. The message trades at the open of the first 1-minute bar that starts after it (received 00:12:30, trades at 00:13:00; received 00:10:00, trades at 00:11:00). `sent_at` never changes a number.
 7. **While paused,** target messages are stored with `executes_at: null`.
 8. **Stops** trigger on the 1-minute mark-price high or low and fill at the worse of the trigger and the bar's open. A stop never trades more than the position on its side, and a stop that cannot reduce the position (a buy stop on a net long) stays inactive. A fired stop is spent: sending its `stop_id` again does not re-arm it, so use a new `stop_id` for a new lot. Each message replaces the symbol's stop set; a stop missing from it is cancelled.
 9. **Symbol problems** (unknown, not trading, excluded, a change below the minimum trade) skip that symbol with a warning; the rest of the message trades.
 
-`bt2live targets replay` runs the ledger that will price the book, with its costs and venue rules: see [the README](../README.md#targets-replay-price-your-message-history-with-the-paper-ledger).
+`bt2live targets replay` runs the ledger that prices the book, with the same costs. The paper book applies no quantity step or minimum notional, so leave out `--exchange-info` and `--min-notional` when you compare: see [the README](../README.md#targets-replay-price-your-message-history-with-the-paper-ledger).
 
 ## Limits
 
@@ -194,7 +194,7 @@ At most 100 errors or warnings are listed; a 101st entry then gives the total. `
 | 409 | `rejected`, and every error is `REVISION_CONFLICT` or `REVISION_NOT_INCREASING` | No: fix the revision |
 | 422 | `rejected` for anything else. Nothing changed | No: fix the message |
 | 401 | No key, or a key we do not know | No |
-| 403 | `this key is for another strategy` (another book, whether or not it exists), or `this endpoint requires a targets key` | No |
+| 403 | `this key is for another strategy` (another book, whether or not it exists), or `this endpoint requires a runner key` | No |
 | 413 | Body over the size limit | No |
 | 429 | Too many requests | Yes, after `Retry-After` |
 | 502 | The book service could not be reached | Yes, resend the same message |
@@ -227,14 +227,14 @@ The 401, 403, 413, 429 and 5xx bodies are `{"detail": "..."}`, not a `TargetRepl
 
 | Code | Cause | Where it appears |
 |---|---|---|
-| `STOP_INACTIVE_WRONG_SIDE` | The stop cannot reduce the target (a buy stop on a long, or any stop on a target of 0); it stays inactive | The reply, and `issues` in `state` and `record` |
-| `SYMBOL_UNKNOWN` | Not a listed contract | Not returned yet: an unlisted symbol has no price, so it shows as `SYMBOL_NOT_TRADING` or `NO_DATA` |
-| `SYMBOL_NOT_TRADING` | Halted, delisted or not trading | `issues` in `state` and `record` |
+| `STOP_INACTIVE_WRONG_SIDE` | The stop cannot reduce the target (a buy stop on a long, or any stop on a target of 0); it stays inactive | The reply, and `since_last_message.issues` in `state`, `issues` in `record` |
+| `SYMBOL_UNKNOWN` | Not a listed contract | Not returned yet: an unlisted symbol has no price, so it shows as `SYMBOL_NOT_TRADING`. If no symbol in your book has prices for today or one of the two days before it, the pass fails instead and `last_failure` says so |
+| `SYMBOL_NOT_TRADING` | Halted, delisted or not trading | `since_last_message.issues` in `state`, `issues` in `record` |
 | `SYMBOL_EXCLUDED` | Excluded from your book by agreement | Not returned yet: no book has exclusions |
-| `BELOW_MIN_TRADE` | The change is below the minimum trade | `issues` in `state` and `record` |
-| `STOP_ALREADY_FIRED` | The `stop_id` already fired and is spent | `issues` in `state` and `record` |
+| `BELOW_MIN_TRADE` | The change is below the minimum trade | `since_last_message.issues` in `state`, `issues` in `record` |
+| `STOP_ALREADY_FIRED` | The `stop_id` already fired and is spent | `since_last_message.issues` in `state`, `issues` in `record` |
 
-Warnings that need prices or the book's positions come from pricing, not from the reply: read them in `issues`. Pricing can also report `NO_DATA` (no market data for a held symbol; it is kept), `NO_DATA_SETTLED` (no archive data on a day, so the position was closed at the last mark, as for a delisting) and `STOP_THROUGH_TRIGGER` (a stop already through its trigger when placed is not placed).
+Warnings that need prices or the book's positions come from pricing, not from the reply: read them in `issues` of `record`, or in `since_last_message.issues` of `state` for those since your last target message. Pricing can also report `NO_DATA` (no market data for a held symbol; it is kept), `NO_DATA_SETTLED` (no archive data on a day, so the position was closed at the last mark, as for a delisting) and `STOP_THROUGH_TRIGGER` (a stop already through its trigger when placed is not placed).
 
 ## Not writing Python?
 

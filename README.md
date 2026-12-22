@@ -416,7 +416,7 @@ bt2live targets validate examples/targets_message.json
 bt2live targets validate today.json --previous yesterday.json --max-gross 5 --json
 ```
 
-Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols a revision would trade (a revision that changes only stops trades nothing). Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops; the receiver returns those as warnings. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
+Checked: the schema, `position_count`, duplicate symbols and stop ids, gross against your limit, stops that add up to more than their target, stop caps and, with `--previous`, the revision rules and which symbols a revision would trade. Not checked, because they need live venue data or the book: symbol status, exclusions, minimum trade sizes and fired stops. On paper, pricing reports symbol status, minimum trades and fired stops as `issues` in `record` and `since_last_message.issues` in `state`, not in the reply. Exit code: 0 passes, 1 would be rejected, 3 error. Nothing is sent anywhere.
 
 ## `targets replay`: price your message history with the paper ledger
 
