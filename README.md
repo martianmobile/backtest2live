@@ -181,7 +181,7 @@ Load check passed. Your code is held in memory only and is gone when the worker 
 
 - **It loads the package on your machine first,** exactly as `run` does. A package that does not import, registers no strategy, or registers several without `--strategy` fails here and nothing is sent.
 - **What is sent:** the package's `.py` files and plain data files next to them (`.json .csv .txt .yaml .yml .toml`), and a manifest with the package name, the strategy class and the versions it was built with. `__pycache__`, `.pyc` and dot-files are left out. A compiled file, a symlink or any other file type stops the command and is named. Limits: 1 MiB zipped, 8 MiB unpacked, 500 files.
-- **The digest** is the SHA-256 of the zip. The zip is deterministic, so the same source gives the same digest on any machine; `--dry-run` prints it without sending anything and needs no key.
+- **The digest** is the SHA-256 of the zip. The zip is deterministic: the same source built with the same Python, backtest2live and library versions gives the same digest (the manifest records those versions, so a build with other versions has another digest); `--dry-run` prints it without sending anything and needs no key.
 - **The load check** is the worker importing the package and finding the strategy. Its line shows the worker's Python and library versions; a `note:` line follows for each library whose version differs on your machine. If the load check fails, the worker's error is printed and what was loaded before stays loaded.
 - **The worker holds the code in memory only.** After the worker restarts, `bt2live register my_strategy --status` shows `loaded  no`, and you register again.
 

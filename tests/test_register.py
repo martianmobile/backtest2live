@@ -101,15 +101,18 @@ def main(*argv):
 # --- the package ------------------------------------------------------------ #
 
 
-def test_the_same_source_gives_the_same_bytes_whenever_it_is_built(tmp_path):
+def test_the_same_source_and_versions_give_the_same_bytes_whenever_built(tmp_path):
     a, b = tree(tmp_path / "one"), tree(tmp_path / "two")
     for path in (b / "strat.py", b / "params.json"):
-        os.utime(path, (1_000_000_000, 1_000_000_000))  # another time, another machine
+        os.utime(path, (1_000_000_000, 1_000_000_000))  # another time, another checkout
     os.chmod(b / "strat.py", 0o755)
     first = register.build("reg_pkg", "Mine", register.collect("reg_pkg", str(a), True), VERSIONS)
     second = register.build("reg_pkg", "Mine", register.collect("reg_pkg", str(b), True), VERSIONS)
     assert first[0] == second[0] and first[1] == second[1]
     assert first[1] == "sha256:" + hashlib.sha256(first[0]).hexdigest()
+    # The manifest records the versions built with, so other versions give another digest.
+    other = dict(VERSIONS, python="3.12.99")
+    assert register.build("reg_pkg", "Mine", register.collect("reg_pkg", str(a), True), other)[1] != first[1]
     (b / "strat.py").write_text("VALUE = 2\n", encoding="utf-8")
     assert register.build("reg_pkg", "Mine", register.collect("reg_pkg", str(b), True), VERSIONS)[1] != first[1]
 

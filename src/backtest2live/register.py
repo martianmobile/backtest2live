@@ -12,9 +12,10 @@ What is sent: the `.py` files of the package and plain data files next to them
 machine is read. The worker holds the code in memory only; it is gone when the
 worker stops, and you register again.
 
-The zip is deterministic: the same source gives the same digest, whenever and
-wherever it is built. `--dry-run` builds it and prints the digest without
-sending anything.
+The zip is deterministic: the same source built with the same Python,
+backtest2live and library versions gives the same digest. The manifest records
+those versions, so a build with other versions has another digest. `--dry-run`
+builds the zip and prints the digest without sending anything.
 
 Loading needs Python 3.12 and the `run` extra: pip install 'backtest2live[run]'.
 Standard library only otherwise.
