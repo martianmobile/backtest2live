@@ -70,6 +70,7 @@ Each check below takes one of these on your own files: `fill-gap` re-runs your r
 | Command | What it does |
 |---------|--------------|
 | [`bt2live run`](#run-backtest-a-strategy-written-against-the-published-contract) | Backtest a strategy written against the published [strategy contract](https://pypi.org/project/trading-engine-interface/) on public candles, locally. Fills are the optimistic end of the band. Python 3.12+. |
+| [`bt2live register`](#register-send-the-strategy-you-backtested-to-hosted-paper) | Send the package `run` backtested to the hosted paper worker: loads it here first, packs the source into one zip, uploads it with your key and prints the worker's load check. Python 3.12+. |
 | [`bt2live import`](#import-your-engines-export-as-the-order-log-the-checks-read) | Convert an engine's export (NautilusTrader, LEAN, backtrader, vectorbt, freqtrade, Hummingbot) into the order log the checks read. |
 | [`bt2live fill-gap`](#fill-gap-do-your-backtests-passive-fills-survive-a-queue) | Re-run your backtest's resting orders under a queue proxy on top-of-book and trades → your fill rate vs the proxy's: **CONSISTENT / OVERSTATED**. |
 | [`bt2live cost-gap`](#cost-gap-what-would-your-taker-orders-have-paid) | Re-price your backtest's taker orders (market, or limits that cross) on top-of-book at arrival, with latency → what they would have paid vs what the backtest booked: **CONSISTENT / OVERSTATED**. The check for bar-based backtests. |
@@ -157,6 +158,34 @@ bt2live run my_strategy --pair BTC-USDT --from 2026-11-01 --to 2026-11-08
 **What the result means.** A resting order has no queue in front of it and never fills in part. That is the optimistic end of the fill band, so the fill rate and the P&L are upper bounds. Fees default to 10 bps taker and 8 bps maker; set yours with `--taker-fee-bps` and `--maker-fee-bps`. The account starts with `--capital` in the quote asset and nothing else; P&L is the cash flow of the fills plus the open position at the last close.
 
 It runs on your machine. The only network calls are the public candle downloads; nothing is sent to us. Exit code: 0 the backtest ran, 3 it did not.
+
+---
+
+## `register`: send the strategy you backtested to hosted paper
+
+For a strategy that runs on our side on paper, in an isolated worker. You get a strategy id, the base URL and a key from us. The package is the one `run` loads:
+
+```bash
+export MM_TARGETS_URL=... MM_TARGETS_STRATEGY=<your strategy id> MM_TARGETS_KEY=...
+bt2live register my_strategy
+```
+
+```
+Registered my_strategy for <your strategy id>
+  digest    sha256:…
+  strategy  MyStrategy
+  files     7
+  worker    Python 3.12.x · trading-engine-interface … · numpy … · pandas …
+Load check passed. Your code is held in memory only and is gone when the worker stops.
+```
+
+- **It loads the package on your machine first,** exactly as `run` does. A package that does not import, registers no strategy, or registers several without `--strategy` fails here and nothing is sent.
+- **What is sent:** the package's `.py` files and plain data files next to them (`.json .csv .txt .yaml .yml .toml`), and a manifest with the package name, the strategy class and the versions it was built with. `__pycache__`, `.pyc` and dot-files are left out. A compiled file, a symlink or any other file type stops the command and is named. Limits: 1 MiB zipped, 8 MiB unpacked, 500 files.
+- **The digest** is the SHA-256 of the zip. The zip is deterministic, so the same source gives the same digest on any machine; `--dry-run` prints it without sending anything and needs no key.
+- **The load check** is the worker importing the package and finding the strategy. Its line shows the worker's Python and library versions; a `note:` line follows for each library whose version differs on your machine. If the load check fails, the worker's error is printed and what was loaded before stays loaded.
+- **The worker holds the code in memory only.** After the worker restarts, `bt2live register my_strategy --status` shows `loaded  no`, and you register again.
+
+The key is read from the environment (`--key-env` names another variable) and is never printed. Exit code: 0 registered, 3 error or a failed load check; with `--status`, 0 loaded and 1 not loaded.
 
 ---
 

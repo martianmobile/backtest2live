@@ -9,6 +9,7 @@ import argparse
 import sys
 
 from backtest2live import __version__, convergence, costgap, fillgap, importers, mcp, preflight, tearsheet
+from backtest2live import register
 from backtest2live import run as runner
 from backtest2live import targets
 
@@ -104,6 +105,17 @@ def build_parser():
     )
     runner.add_arguments(r)
     r.set_defaults(run=runner.run)
+
+    rg = sub.add_parser(
+        "register",
+        help="Send the strategy you backtested with `run` to the hosted paper worker",
+        description="Load your package here, pack its source into one zip, upload it with your key and print the "
+                    "worker's load check. --dry-run builds and sends nothing; --status shows what is registered. "
+                    "Needs Python 3.12+ and the run extra. Exit code: 0 registered (or loaded, with --status), "
+                    "1 with --status when nothing is loaded, 3 error or a failed load check.",
+    )
+    register.add_arguments(rg)
+    rg.set_defaults(run=register.run)
 
     tg = sub.add_parser(
         "targets",
