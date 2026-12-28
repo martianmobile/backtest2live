@@ -1,3 +1,10 @@
+# [0.16.0](https://github.com/martianmobile/backtest2live/compare/v0.15.0...v0.16.0) (2026-12-28)
+
+
+### Features
+
+* bt2live register, send a strategy package to the hosted paper worker ([#57](https://github.com/martianmobile/backtest2live/issues/57)) ([db491ca](https://github.com/martianmobile/backtest2live/commit/db491ca30ff001860d919c44e0cc420a2c4dc79b))
+
 # [0.15.0](https://github.com/martianmobile/backtest2live/compare/v0.14.1...v0.15.0) (2026-12-22)
 
 
