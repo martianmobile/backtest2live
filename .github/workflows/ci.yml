@@ -47,7 +47,7 @@ jobs:
       - run: pytest -q
 
   run-extra:
-    # bt2live run with the strategy contract installed (Python 3.12+ only)
+    # bt2live run and register with the strategy contract installed (Python 3.12+ only)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -57,7 +57,7 @@ jobs:
       - run: pip install -e '.[test,run]'
       - name: The contract is installed, so the simulator tests are not skipped
         run: python -c "import trading_engine_interface"
-      - run: pytest -q tests/test_run.py tests/test_replay.py
+      - run: pytest -q tests/test_run.py tests/test_replay.py tests/test_register.py
 
   targets-extra:
     # bt2live targets (validate, replay checks, client checks, schema) with the targets/v1 contract from PyPI (Python 3.12+ only)
