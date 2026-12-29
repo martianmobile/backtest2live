@@ -59,6 +59,27 @@ jobs:
         run: python -c "import trading_engine_interface"
       - run: pytest -q tests/test_run.py tests/test_replay.py tests/test_register.py
 
+  worker-extra:
+    # the worker extra resolves to its three exact pins, and register runs against them
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[test,worker]'
+      - name: The extra installed the versions it pins
+        run: |
+          python - <<'EOF'
+          import importlib.metadata as m
+          pins = dict(r.split(";")[0].strip().split("==") for r in m.requires("backtest2live") if 'extra == "worker"' in r.replace("'", '"'))
+          assert len(pins) == 3, pins
+          for name, version in pins.items():
+              assert m.version(name) == version, (name, m.version(name), version)
+          print(pins)
+          EOF
+      - run: pytest -q tests/test_register.py
+
   targets-extra:
     # bt2live targets (validate, replay checks, client checks, schema) with the targets/v1 contract from PyPI (Python 3.12+ only)
     runs-on: ubuntu-latest

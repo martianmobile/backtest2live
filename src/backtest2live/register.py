@@ -17,8 +17,8 @@ backtest2live and library versions gives the same digest. The manifest records
 those versions, so a build with other versions has another digest. `--dry-run`
 builds the zip and prints the digest without sending anything.
 
-Loading needs Python 3.12 and the `run` extra: pip install 'backtest2live[run]'.
-Standard library only otherwise.
+Loading needs Python 3.12 and the `run` extra: pip install 'backtest2live[run]'. The
+`worker` extra adds numpy and pandas at the worker's versions. Standard library only otherwise.
 """
 
 import hashlib
@@ -50,6 +50,8 @@ COMPILED_SUFFIXES = (".so", ".pyd", ".dylib", ".dll")
 BYTECODE_SUFFIXES = (".pyc", ".pyo")
 # The libraries a hosted strategy may import, compared with the worker's after a load.
 LIBRARIES = ("trading-engine-interface", "numpy", "pandas")
+WORKER_HINT = ("the hosted worker has {name}, but it is not installed here, and the package is loaded here first: "
+               "pip install 'backtest2live[worker]'")
 TIMEOUT_S = 90.0
 EXIT_NOT_LOADED = 1
 
@@ -278,7 +280,13 @@ def run(args):
               f"here {args.package.split('.')[0]!r}, with --strategy to pick the class")
     if not args.dry_run:
         url, sid, key = _connection(args)  # before the import: a missing key should not cost a package load
-    _, registry = runner._load(args.package, args.path)
+    try:
+        _, registry = runner._load(args.package, args.path)
+    except ModuleNotFoundError as e:
+        # A dotted name is a submodule of a library that is installed, so only the bare name means "not here".
+        if e.name in {name.replace("-", "_") for name in LIBRARIES}:
+            _fail(WORKER_HINT.format(name=e.name))
+        raise
     strategy = runner._pick_strategy(registry, args.package, args.strategy)
     try:
         root, is_dir = source_root(args.package)

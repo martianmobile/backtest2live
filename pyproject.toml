@@ -29,6 +29,13 @@ data = ["numpy>=1.23", "pandas>=1.5"]
 run = ["trading-engine-interface>=0.56.25,<1; python_version >= '3.12'"]
 # bt2live targets: the target-position contract (targets/v1). Python 3.12+ only, as for run.
 targets = ["trading-engine-interface>=0.57.1,<1; python_version >= '3.12'"]
+# bt2live register: the libraries the hosted worker has, at the worker's exact versions, so a package loads
+# the same here and there. Python 3.12+ only, as for run. Keep in step with register.LIBRARIES.
+worker = [
+    "trading-engine-interface==0.57.1; python_version >= '3.12'",
+    "numpy==2.5.5; python_version >= '3.12'",
+    "pandas==3.1.2; python_version >= '3.12'",
+]
 test = ["pytest>=7"]
 
 [project.scripts]

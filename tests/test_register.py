@@ -343,6 +343,44 @@ def test_status_with_a_refused_key_is_an_error(package, capsys):
     assert "was not accepted" in capsys.readouterr().err
 
 
+# --- the worker extra -------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("missing", ["numpy", "pandas"])
+def test_a_worker_library_missing_here_names_the_worker_extra_and_sends_nothing(tmp_path, capsys, monkeypatch, missing):
+    def no_library(package, path):
+        raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+
+    monkeypatch.setattr(register.runner, "_load", no_library)
+    monkeypatch.setattr(register, "_call", lambda *a, **k: pytest.fail("nothing may be sent"))
+    rc = main("reg_pkg", "--path", str(tmp_path), "--dry-run")
+    err = capsys.readouterr().err
+    assert rc == cli.EXIT_ERROR
+    assert "pip install 'backtest2live[worker]'" in err and missing in err
+
+
+# "pandas.core" is a submodule of a pandas that is installed: the library is here, so the hint would be wrong.
+@pytest.mark.parametrize("missing", ["scipy", "pandas.core"])
+def test_another_missing_module_is_reported_as_it_is(tmp_path, capsys, monkeypatch, missing):
+    def no_module(package, path):
+        raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+
+    monkeypatch.setattr(register.runner, "_load", no_module)
+    rc = main("reg_pkg", "--path", str(tmp_path), "--dry-run")
+    err = capsys.readouterr().err
+    assert rc == cli.EXIT_ERROR
+    assert missing in err and "backtest2live[worker]" not in err
+
+
+def test_the_worker_extra_pins_every_library_the_worker_has():
+    import importlib.metadata
+
+    wanted = [r for r in importlib.metadata.requires("backtest2live") or [] if 'extra == "worker"' in r.replace("'", '"')]
+    pinned = {r.split("==")[0].strip().lower().replace("_", "-") for r in wanted if "==" in r.split(";")[0]}
+    assert pinned == set(register.LIBRARIES)
+    assert all("python_version >= " in r for r in wanted)
+
+
 # --- the real load step ----------------------------------------------------- #
 
 
