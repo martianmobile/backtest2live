@@ -283,9 +283,9 @@ def run(args):
     try:
         _, registry = runner._load(args.package, args.path)
     except ModuleNotFoundError as e:
-        missing = (e.name or "").split(".")[0]
-        if missing in {name.replace("-", "_") for name in LIBRARIES}:
-            _fail(WORKER_HINT.format(name=missing))
+        # A dotted name is a submodule of a library that is installed, so only the bare name means "not here".
+        if e.name in {name.replace("-", "_") for name in LIBRARIES}:
+            _fail(WORKER_HINT.format(name=e.name))
         raise
     strategy = runner._pick_strategy(registry, args.package, args.strategy)
     try:

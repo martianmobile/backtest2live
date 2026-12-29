@@ -346,7 +346,7 @@ def test_status_with_a_refused_key_is_an_error(package, capsys):
 # --- the worker extra -------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("missing", ["numpy", "pandas.core", "trading_engine_interface"])
+@pytest.mark.parametrize("missing", ["numpy", "pandas"])
 def test_a_worker_library_missing_here_names_the_worker_extra_and_sends_nothing(tmp_path, capsys, monkeypatch, missing):
     def no_library(package, path):
         raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
@@ -356,18 +356,20 @@ def test_a_worker_library_missing_here_names_the_worker_extra_and_sends_nothing(
     rc = main("reg_pkg", "--path", str(tmp_path), "--dry-run")
     err = capsys.readouterr().err
     assert rc == cli.EXIT_ERROR
-    assert "pip install 'backtest2live[worker]'" in err and missing.split(".")[0] in err
+    assert "pip install 'backtest2live[worker]'" in err and missing in err
 
 
-def test_another_missing_module_is_reported_as_it_is(tmp_path, capsys, monkeypatch):
+# "pandas.core" is a submodule of a pandas that is installed: the library is here, so the hint would be wrong.
+@pytest.mark.parametrize("missing", ["scipy", "pandas.core"])
+def test_another_missing_module_is_reported_as_it_is(tmp_path, capsys, monkeypatch, missing):
     def no_module(package, path):
-        raise ModuleNotFoundError("No module named 'scipy'", name="scipy")
+        raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
 
     monkeypatch.setattr(register.runner, "_load", no_module)
     rc = main("reg_pkg", "--path", str(tmp_path), "--dry-run")
     err = capsys.readouterr().err
     assert rc == cli.EXIT_ERROR
-    assert "scipy" in err and "backtest2live[worker]" not in err
+    assert missing in err and "backtest2live[worker]" not in err
 
 
 def test_the_worker_extra_pins_every_library_the_worker_has():
