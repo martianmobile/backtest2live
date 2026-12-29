@@ -1,3 +1,10 @@
+# [0.17.0](https://github.com/martianmobile/backtest2live/compare/v0.16.0...v0.17.0) (2026-12-29)
+
+
+### Features
+
+* worker extra, the hosted worker's libraries at its versions ([#58](https://github.com/martianmobile/backtest2live/issues/58)) ([0f515d0](https://github.com/martianmobile/backtest2live/commit/0f515d0f6015651e7caf600355e886657f882a27))
+
 # [0.16.0](https://github.com/martianmobile/backtest2live/compare/v0.15.0...v0.16.0) (2026-12-28)
 
 
